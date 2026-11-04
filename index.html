@@ -2206,14 +2206,25 @@ let sfState = { batchId:localStorage.getItem('iti_default_batch')||"", year:TODA
 async function loadShopfloorData() {
   setLoading(true, "Loading shopfloor...");
   try {
-    const tasks=[loadStudents(), loadShopfloor(), loadHolidays()];
-    if(sfState.view==="book" && sfState.incAtt) tasks.push(loadAllAttendance());
+    const tasks=[loadStudents(), loadShopfloor(), loadHolidays(), loadAllAttendance()];
     await Promise.all(tasks);
     if(!sfState.batchId && S.batches.length) sfState.batchId = S.batches[0].id;
     refreshPage();
   } catch(e) { toast(e.message,"error"); refreshPage(); }
   finally { setLoading(false); }
 }
+
+// Shortage to PCT_WARN (80%) up to a date: regular attendance + shopfloor credits vs possible.
+// Shopfloor credits add to present only, so "need" = extra present days required.
+function sfShortage(sid, sess, upToDk){
+  const base = studentPossPres(sid, sess, null, upToDk);
+  const pres = base.pres + sfCredits(sid, upToDk);
+  const poss = base.poss;
+  const pct = poss>0 ? Math.round(pres/poss*100) : 0;
+  const need = (poss>0 && pct<PCT_WARN) ? Math.max(0, Math.ceil((PCT_WARN/100*poss - pres)*100 - 1e-9)/100) : 0;
+  return {pres, poss, pct, need};
+}
+const fmtNeed = n => String(+Number(n).toFixed(2));
 
 // Get total shopfloor credits for a student up to a date
 function sfCredits(sid, upToDk) {
@@ -2259,7 +2270,8 @@ function sfBookData() {
   const dkOf = d => `${year}-${pad(month+1)}-${pad(d)}`;
   const from = dkOf(1), to = dkOf(totalDays);
   const students = S.students.filter(st=>st.batchId===batchId && !tcHiddenOn(st,to));
-  const sess = incAtt ? batchSessions(batchId) : {};
+  const sessAll = batchSessions(batchId);
+  const sess = incAtt ? sessAll : {};
   const rows = students.map((st,idx)=>{
     const cells = days.map(d => {
       const dk = dkOf(d);
@@ -2274,7 +2286,7 @@ function sfBookData() {
     const sfM = sfCreditsRange(st.id, from, to), sfC = sfCredits(st.id, to);
     const regM = incAtt ? studentPossPres(st.id, sess, from, to).pres : 0;
     const regC = incAtt ? studentPossPres(st.id, sess, null, to).pres : 0;
-    return { idx, st, cells, month: sfM+regM, cum: sfC+regC, sfM, regM };
+    return { idx, st, cells, month: sfM+regM, cum: sfC+regC, sfM, regM, sh: sfShortage(st.id, sessAll, to) };
   });
   if (sfState.onlySF) {
     const keep = rows.filter(r => r.cells.some(c => c.sf > 0));
@@ -2308,9 +2320,11 @@ function renderSFBook() {
     }).join("");
     return `<tr><td class="ab-sl">${r.idx+1}</td><td class="ab-name">${r.st.name}</td>${cells}
       <td class="ab-stat" style="color:#b45309" title="${sfState.incAtt?"Attendance "+r.regM+" + Shopfloor "+(+r.sfM.toFixed(2)):""}">${r.month?(+r.month.toFixed(2)):"-"}</td>
-      <td class="ab-stat">${r.cum?(+r.cum.toFixed(2)):"-"}</td></tr>`;
-  }).join("") || `<tr><td colspan="${totalDays+4}" style="padding:20px;text-align:center;color:var(--text3)">${sfState.onlySF?"No student has shopfloor credit in this month.":"No students in this batch."}</td></tr>`;
-  const foot = rows.length ? `<tr style="background:#f0f4f8;font-weight:700"><td></td><td class="ab-name">Day total</td>${dayTotals.map(t=>`<td style="font-size:10px">${t?+t.toFixed(2):""}</td>`).join("")}<td class="ab-stat">${+rows.reduce((a,r)=>a+r.month,0).toFixed(2)}</td><td class="ab-stat"></td></tr>` : "";
+      <td class="ab-stat">${r.cum?(+r.cum.toFixed(2)):"-"}</td>
+      <td class="ab-stat ${r.sh.poss>0?(r.sh.pct<PCT_WARN?"pct-critical":"pct-ok"):""}" title="Cumulative attendance incl. shopfloor: ${+r.sh.pres.toFixed(2)} / ${r.sh.poss}">${r.sh.poss>0?r.sh.pct+"%":"-"}</td>
+      <td class="ab-stat" style="${r.sh.need>0?"color:#b91c1c;":"color:#16a34a;"}" title="More days needed to reach ${PCT_WARN}%">${r.sh.poss>0?(r.sh.need>0?"+"+fmtNeed(r.sh.need):"✓"):"-"}</td></tr>`;
+  }).join("") || `<tr><td colspan="${totalDays+6}" style="padding:20px;text-align:center;color:var(--text3)">${sfState.onlySF?"No student has shopfloor credit in this month.":"No students in this batch."}</td></tr>`;
+  const foot = rows.length ? `<tr style="background:#f0f4f8;font-weight:700"><td></td><td class="ab-name">Day total</td>${dayTotals.map(t=>`<td style="font-size:10px">${t?+t.toFixed(2):""}</td>`).join("")}<td class="ab-stat">${+rows.reduce((a,r)=>a+r.month,0).toFixed(2)}</td><td class="ab-stat"></td><td class="ab-stat"></td><td class="ab-stat"></td></tr>` : "";
   return `
 ${sfTabs()}
 <div class="card mb12">
@@ -2326,11 +2340,11 @@ ${sfTabs()}
   </div>
 </div>
 <div class="ab-wrap"><table class="ab-table">
-<thead><tr><th class="ab-sl">#</th><th class="ab-name" style="text-align:left">Name</th>${head}<th class="ab-stat">Month</th><th class="ab-stat">Total</th></tr></thead>
+<thead><tr><th class="ab-sl">#</th><th class="ab-name" style="text-align:left">Name</th>${head}<th class="ab-stat">Month</th><th class="ab-stat">Total</th><th class="ab-stat" title="Cumulative % incl. shopfloor">Cu %</th><th class="ab-stat" title="More days needed to reach ${PCT_WARN}%">Need</th></tr></thead>
 <tbody>${body}</tbody><tfoot>${foot}</tfoot>
 </table></div>
 <div class="card mt12" style="padding:10px 14px;font-size:11px;color:var(--text3)">
-  <strong>Shopfloor credits:</strong> ¼ = 0.25 &nbsp;⅓ = 0.33 &nbsp;½ = 0.50 &nbsp;1 = full day.${sfState.incAtt?" With regular attendance: top line = attendance (<strong>1</strong> full day, <strong>.5</strong> one session), yellow line = shopfloor credit. CL/ML count as 0.":""} <strong>Month</strong> = ${sfState.incAtt?"attendance + credits":"credits"} this month, <strong>Total</strong> = cumulative up to month end. Credits add to Present only, not Possible.
+  <strong>Shopfloor credits:</strong> ¼ = 0.25 &nbsp;⅓ = 0.33 &nbsp;½ = 0.50 &nbsp;1 = full day.${sfState.incAtt?" With regular attendance: top line = attendance (<strong>1</strong> full day, <strong>.5</strong> one session), yellow line = shopfloor credit. CL/ML count as 0.":""} <strong>Cu %</strong> = cumulative attendance incl. shopfloor up to month end, <strong>Need</strong> = more days needed to reach ${PCT_WARN}% (✓ = already above). <strong>Month</strong> = ${sfState.incAtt?"attendance + credits":"credits"} this month, <strong>Total</strong> = cumulative up to month end. Credits add to Present only, not Possible.
 </div>`;
 }
 
@@ -2355,9 +2369,9 @@ function printSFBook() {
       const inner=(rl&&sl)?`<div style="font-size:7px;line-height:1.1">${rl}</div><div style="line-height:1.1">${sl}</div>`:(rl||sl);
       return `<td style="${bg}border:1px solid #000;text-align:center;font-size:8px;font-weight:700">${inner}</td>`;
     }).join("");
-    return `<tr><td style="border:1px solid #000;text-align:center;font-size:8px">${r.idx+1}</td><td style="border:1px solid #000;font-size:9px;padding:1px 4px;white-space:nowrap">${r.st.name}</td>${cells}<td style="border:1px solid #000;text-align:center;font-size:9px;font-weight:700">${r.month?+r.month.toFixed(2):""}</td><td style="border:1px solid #000;text-align:center;font-size:9px">${r.cum?+r.cum.toFixed(2):""}</td></tr>`;
+    return `<tr><td style="border:1px solid #000;text-align:center;font-size:8px">${r.idx+1}</td><td style="border:1px solid #000;font-size:9px;padding:1px 4px;white-space:nowrap">${r.st.name}</td>${cells}<td style="border:1px solid #000;text-align:center;font-size:9px;font-weight:700">${r.month?+r.month.toFixed(2):""}</td><td style="border:1px solid #000;text-align:center;font-size:9px">${r.cum?+r.cum.toFixed(2):""}</td><td style="border:1px solid #000;text-align:center;font-size:9px;${r.sh.pct<PCT_WARN&&r.sh.poss>0?"color:#c00;font-weight:700":""}">${r.sh.poss>0?r.sh.pct+"%":""}</td><td style="border:1px solid #000;text-align:center;font-size:9px;font-weight:700;${r.sh.need>0?"color:#c00":"color:#166534"}">${r.sh.poss>0?(r.sh.need>0?"+"+fmtNeed(r.sh.need):"&#10003;"):""}</td></tr>`;
   }).join("");
-  const totRow = `<tr style="background:#eee"><td style="border:1px solid #000"></td><td style="border:1px solid #000;font-size:8px;font-weight:700;padding:1px 4px">Day total</td>${dayTotals.map(t=>`<td style="border:1px solid #000;text-align:center;font-size:7px">${t?+t.toFixed(2):""}</td>`).join("")}<td style="border:1px solid #000;text-align:center;font-size:9px;font-weight:700">${+rows.reduce((a,r)=>a+r.month,0).toFixed(2)}</td><td style="border:1px solid #000"></td></tr>`;
+  const totRow = `<tr style="background:#eee"><td style="border:1px solid #000"></td><td style="border:1px solid #000;font-size:8px;font-weight:700;padding:1px 4px">Day total</td>${dayTotals.map(t=>`<td style="border:1px solid #000;text-align:center;font-size:7px">${t?+t.toFixed(2):""}</td>`).join("")}<td style="border:1px solid #000;text-align:center;font-size:9px;font-weight:700">${+rows.reduce((a,r)=>a+r.month,0).toFixed(2)}</td><td style="border:1px solid #000"></td><td style="border:1px solid #000"></td><td style="border:1px solid #000"></td></tr>`;
   const win = window.open("","_blank","width=1200,height=800");
   win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Shopfloor Book - ${MONTHS[month]} ${year}</title>
 <style>*{box-sizing:border-box;margin:0;padding:0}
@@ -2373,8 +2387,8 @@ th{border:1px solid #000;background:#d0d0d0;padding:2px;font-size:8px;text-align
 @page{margin:8mm;size:A4 landscape}</style></head><body>
 <div class="header"><h1>${inst}</h1><h2>Trade: ${batch?.trade||""} &mdash; ${batch?.name||""}</h2><h3>Shopfloor / Extra Class Book${sfState.incAtt?" (with attendance)":""}${sfState.onlySF?" — shopfloor students only":""} &mdash; ${MONTHS[month]} ${year}</h3><hr>
 <div style="font-size:10px">Academic Year: ${batch?.year||""} &nbsp;|&nbsp; ${instrLabel}</div></div>
-<table><thead><tr><th>#</th><th style="text-align:left;min-width:130px">Name</th>${th}<th>Month</th><th>Total</th></tr></thead><tbody>${tr}${totRow}</tbody></table>
-<div class="foot">${sfState.incAtt?"Top line = regular attendance (1 = full day, .5 = one session); second line = shopfloor credit. ":""}¼ = 0.25 &nbsp;⅓ = 0.33 &nbsp;½ = 0.50 &nbsp;1 = full day &mdash; credits add to Present only</div>
+<table><thead><tr><th>#</th><th style="text-align:left;min-width:130px">Name</th>${th}<th>Month</th><th>Total</th><th>Cu %</th><th>Need</th></tr></thead><tbody>${tr}${totRow}</tbody></table>
+<div class="foot">Cu % = cumulative attendance incl. shopfloor; Need = more days needed to reach ${PCT_WARN}%. ${sfState.incAtt?"Top line = regular attendance (1 = full day, .5 = one session); second line = shopfloor credit. ":""}¼ = 0.25 &nbsp;⅓ = 0.33 &nbsp;½ = 0.50 &nbsp;1 = full day &mdash; credits add to Present only</div>
 <div class="sign"><div>${pd.printDate?"Date: "+now:"Date:"}</div><div>${instrLabel}</div><div>Group Instructor</div><div>Principal</div></div>
 <script>window.onload=()=>{window.print()}<\/script></body></html>`);
   win.document.close();
@@ -2393,9 +2407,15 @@ function renderShopfloor() {
   const selDt = new Date(year,month,d);
   const dowLabel = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][selDt.getDay()];
 
-  let totalSF = 0;
+  let totalSF = 0, belowCnt = 0;
+  const shSess = batchSessions(batchId);
   const cards = students.map((s,idx)=>{
     const sfVal = (S.shopfloor[dk]||{})[s.id] || null;
+    const sh = sfShortage(s.id, shSess, dk);
+    if (sh.poss>0 && sh.need>0) belowCnt++;
+    const shLine = sh.poss<=0 ? "" : sh.need>0
+      ? `<div style="margin-top:6px;font-size:12px;color:#b91c1c"><strong>${sh.pct}%</strong> (${+sh.pres.toFixed(2)}/${sh.poss}) &mdash; needs <strong>${fmtNeed(sh.need)} more</strong> day${sh.need===1?"":"s"} to reach ${PCT_WARN}%</div>`
+      : `<div style="margin-top:6px;font-size:12px;color:#16a34a">✓ ${sh.pct}% (${+sh.pres.toFixed(2)}/${sh.poss}) &mdash; above ${PCT_WARN}%</div>`;
     if(sfVal) totalSF += parseFloat(sfVal);
     const sfBtns = SF_VALUES.map(v=>{
       const active = sfVal === v.val;
@@ -2416,6 +2436,7 @@ function renderShopfloor() {
       ${sfBtns}
       ${clearBtn}
     </div>
+    ${shLine}
   </div>
 </div>`;
   }).join("");
@@ -2443,6 +2464,7 @@ ${students.length ? `
 <div style="margin-bottom:8px;padding:8px 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius2);font-size:12px;display:flex;gap:14px;flex-wrap:wrap">
   <span>SF Credits today: <strong style="color:#b45309">${totalSF.toFixed(2)}</strong></span>
   <span>Students marked: <strong>${Object.keys(S.shopfloor[dk]||{}).length}</strong></span>
+  <span>Below ${PCT_WARN}%: <strong style="color:${belowCnt?"#b91c1c":"#16a34a"}">${belowCnt}</strong></span>
   <span style="margin-left:auto;color:var(--text3);font-size:11px">${dk}</span>
 </div>
 <div style="font-size:11px;color:var(--text3);margin-bottom:8px;padding:0 2px">
