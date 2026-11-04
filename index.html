@@ -623,12 +623,15 @@ function guardNonWorking(dk){
   return ok;
 }
 function guardNotAdmitted(sid,dk){
-  const ad=admDateOf(sid);
-  if(!ad||dk>=ad) return true;
+  const st=S.students.find(x=>x.id===sid);
+  if(!st) return true;
+  let msg="";
+  if(st.admDate&&dk<st.admDate) msg=st.name+" is admitted from "+fmtDMY(st.admDate)+".\n\nAttendance before the admission date is not counted.";
+  else if(st.tcDate&&dk>st.tcDate) msg=st.name+" has TC issued on "+fmtDMY(st.tcDate)+".\n\nAttendance after the TC date is not counted.";
+  if(!msg) return true;
   const key="adm:"+sid+":"+dk;
   if(nwApproved.has(key)) return true;
-  const st=S.students.find(x=>x.id===sid);
-  const ok=window.confirm("⚠️ "+(st?st.name:"This student")+" is admitted from "+fmtDMY(ad)+".\n\nAttendance before the admission date is not counted.\n\nMark attendance anyway?");
+  const ok=window.confirm("⚠️ "+msg+"\n\nMark attendance anyway?");
   if(ok) nwApproved.add(key);
   return ok;
 }
@@ -674,12 +677,20 @@ function parseAdmDate(v){
   return y+"-"+pad(mo)+"-"+pad(d);
 }
 const fmtDMY = dk => dk ? String(dk).split("-").reverse().join("-") : "";
+// TC issued: student stays in data; shown up to (and including) the TC month, hidden in later months
+function tcDateOf(sid){
+  const st=S.students.find(x=>x.id===sid);
+  return (st&&st.tcDate)||"";
+}
+const tcHiddenOn = (st, dk) => !!(st && st.tcDate && String(st.tcDate).slice(0,7) < String(dk).slice(0,7));
+const batchStudentsOn = (batchId, dk) => S.students.filter(s=>s.batchId===batchId && !tcHiddenOn(s,dk));
 function studentPossPres(sid, sessMap, from, to){
   let poss=0, pres=0;
-  const ad=admDateOf(sid);
+  const ad=admDateOf(sid), tc=tcDateOf(sid);
   for(const [dk,se] of Object.entries(sessMap)){
     if((from&&dk<from)||(to&&dk>to)) continue;
     if(ad&&dk<ad) continue; // not admitted yet — not possible for this student
+    if(tc&&dk>tc) continue; // TC issued — not possible after the TC date
     const r=(S.attendance[dk]||{})[sid]||{};
     if(se.fn){ poss+=0.5; if(isP(r.fn)) pres+=0.5; }
     if(se.an){ poss+=0.5; if(isP(r.an)) pres+=0.5; }
@@ -691,7 +702,7 @@ function studentPossPres(sid, sessMap, from, to){
 // REPORT CALCULATIONS (client-side from cached S.attendance)
 // ============================================================
 function calcMonthlyReport(batchId, year, month, includeSF=true) {
-  const students = S.students.filter(s=>s.batchId===batchId);
+  const students = batchStudentsOn(batchId, `${year}-${pad(month+1)}-01`);
   const firstDay = `${year}-${pad(month+1)}-01`;
   const lastDay  = `${year}-${pad(month+1)}-${pad(daysInMonth(year,month))}`;
   const sess = batchSessions(batchId);
@@ -766,7 +777,7 @@ async function loadAllAttendance() {
 }
 
 function calcHalfYearReport(batchId, h1s, h1e, h2s, h2e, includeSF=true) {
-  const students = S.students.filter(s=>s.batchId===batchId);
+  const students = S.students.filter(s=>s.batchId===batchId && (!s.tcDate || s.tcDate>=h1s));
   const sess = batchSessions(batchId);
   return students.map(s => {
     const h1 = studentPossPres(s.id, sess, h1s, h1e);
@@ -983,7 +994,7 @@ async function renderAcdAttendance(acd, state) {
     const allBatches = batchSnap.docs.map(d=>({id:d.id,...d.data()}));
     const allStudents = studSnap.docs.map(d=>({id:d.id,...d.data()}));
     const batches = allBatches.filter(b=>allowedBatchIds.includes(b.id));
-    const students = allStudents.filter(s=>allowedBatchIds.includes(s.batchId));
+    const students = allStudents.filter(s=>allowedBatchIds.includes(s.batchId) && !(s.tcDate && String(s.tcDate).slice(0,7) < dk.slice(0,7)));
 
     // Load today's attendance marks from public acdmarks collection
     const attData = marksSnap.exists() ? marksSnap.data() : {};
@@ -1176,7 +1187,7 @@ async function checkParentView() {
         // Read students from instructor's private collection
         const studSnap = await getDocs(collection(db, "instructors", ownerUid, "students"));
         const allStudents = studSnap.docs.map(d=>({id:d.id,...d.data()}));
-        const students = allStudents.filter(s=>s.batchId===linkMeta.batchId);
+        const students = allStudents.filter(s=>s.batchId===linkMeta.batchId && !(s.tcDate && String(s.tcDate).slice(0,7) < dk.slice(0,7)));
 
         // Build list
         const isP = v=>v==="P"||v==="Pe";
@@ -1779,19 +1790,20 @@ function renderDashboard(){
     }).join("")}
   </div>
 </div>` : "";
-  const totalSt=S.students.length, totalB=S.batches.length;
+  const totalSt=S.students.filter(s=>!tcHiddenOn(s,todayDk)).length, totalB=S.batches.length;
   const dk=fmtDate(TODAY);
   const todayAtt=S.attendance[dk]||{};
   const markedToday=Object.keys(todayAtt).filter(k=>k!=="__updated"&&k!=="__name__"&&k!=="_updated").length;
   let below80=0;
   const dashSess={};
   for(const s of S.students){
+    if(tcHiddenOn(s,todayDk)) continue;
     if(!dashSess[s.batchId]) dashSess[s.batchId]=batchSessions(s.batchId);
     const {poss,pres}=studentPossPres(s.id,dashSess[s.batchId]);
     if(poss>0&&Math.round(pres/poss*100)<PCT_WARN)below80++;
   }
   const batchRows=S.batches.map(b=>{
-    const cnt=S.students.filter(s=>s.batchId===b.id).length;
+    const cnt=S.students.filter(s=>s.batchId===b.id&&!tcHiddenOn(s,todayDk)).length;
     return`<tr><td class="fw500">${b.name}</td><td>${b.trade}</td><td>${b.year}</td><td>${cnt}</td></tr>`;
   }).join("")||`<tr><td colspan="4" style="text-align:center;padding:20px;color:var(--text3)">No batches yet</td></tr>`;
   return acdNotif+`
@@ -1840,16 +1852,22 @@ function renderBatches(){
 // ============================================================
 function renderStudents(){
   const bOpts=S.batches.map(b=>`<option value="${b.id}"${S.studFilter===b.id?" selected":""}>${b.name}</option>`).join("");
-  const filt=S.studFilter==="all"?S.students:S.students.filter(s=>s.batchId===S.studFilter);
+  let filt=S.studFilter==="all"?S.students:S.students.filter(s=>s.batchId===S.studFilter);
+  if(S.studHideTC) filt=filt.filter(s=>!s.tcDate);
   const rows=filt.map(s=>{
     const b=S.batches.find(x=>x.id===s.batchId);
-    return`<tr><td>${s.adm}</td><td class="fw500">${s.name}${s.admDate?`<div style="font-size:10px;font-weight:400;color:var(--text3)">Admitted ${fmtDMY(s.admDate)}</div>`:""}</td><td>${b?b.name:"-"}</td><td style="white-space:nowrap">${s.parentPhone?`<a href="tel:${esc(String(s.parentPhone).replace(/[^\d+]/g,""))}" style="color:var(--primary,#1a73e8);text-decoration:none;font-weight:500" title="Call parent">📞 ${esc(s.parentPhone)}</a>`:"&mdash;"}</td>
+    const tcTag=s.tcDate?`<div style="font-size:10px;font-weight:600;color:#b91c1c">TC issued ${fmtDMY(s.tcDate)}${s.tcRemark?" · "+esc(s.tcRemark):""}</div>`:"";
+    return`<tr${s.tcDate?' style="opacity:.7"':""}><td>${s.adm}</td><td class="fw500">${s.name}${tcTag}${s.admDate?`<div style="font-size:10px;font-weight:400;color:var(--text3)">Admitted ${fmtDMY(s.admDate)}</div>`:""}</td><td>${b?b.name:"-"}</td><td style="white-space:nowrap">${s.parentPhone?`<a href="tel:${esc(String(s.parentPhone).replace(/[^\d+]/g,""))}" style="color:var(--primary,#1a73e8);text-decoration:none;font-weight:500" title="Call parent">📞 ${esc(s.parentPhone)}</a>`:"&mdash;"}</td>
     <td><button class="btn-icon" data-action="edit-student" data-id="${s.id}">✏️</button>
+    <button class="btn-icon" data-action="tc-student" data-id="${s.id}" title="${s.tcDate?"Edit / remove TC":"Issue TC"}">📄</button>
     <button class="btn-icon" data-action="del-student" data-id="${s.id}">🗑️</button></td></tr>`;
   }).join("")||`<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text3)">No students found.</td></tr>`;
   return`
 <div class="flex flex-between mb16">
-  <select style="width:220px" id="batch-filter"><option value="all">All batches</option>${bOpts}</select>
+  <div class="flex gap8" style="align-items:center;flex-wrap:wrap">
+    <select style="width:220px" id="batch-filter"><option value="all">All batches</option>${bOpts}</select>
+    <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" id="stud-hidetc" ${S.studHideTC?"checked":""} style="width:auto;cursor:pointer"/> Hide TC issued</label>
+  </div>
   <div class="flex gap8">
     <button class="btn btn-secondary" data-action="dl-template" title="Download Excel template">&#11015; Template</button>
     <button class="btn btn-secondary" data-action="bulk-import" title="Import from Excel/CSV">&#128230; Import Excel</button>
@@ -1870,7 +1888,7 @@ function renderAttendance(){
   const maxDay=daysInMonth(year,month);
   const d=Math.min(day,maxDay);
   const dk=`${year}-${pad(month+1)}-${pad(d)}`;
-  const students=S.students.filter(s=>s.batchId===batchId);
+  const students=batchStudentsOn(batchId,dk);
   const bOpts=S.batches.map(b=>`<option value="${b.id}"${batchId===b.id?" selected":""}>${b.name}</option>`).join("");
   const mOpts=MONTHS.map((m,i)=>`<option value="${i}"${month===i?" selected":""}>${m}</option>`).join("");
   const dOpts=Array.from({length:maxDay},(_,i)=>`<option value="${i+1}"${d===i+1?" selected":""}>${i+1}</option>`).join("");
@@ -1923,7 +1941,7 @@ function renderAttendance(){
   <div class="att-mobile-header" data-action="toggle-expand" data-sid="${s.id}">
     <span class="att-mobile-sl">${idx+1}</span>
     <div style="flex:1;min-width:0">
-      <span class="att-mobile-name">${s.name}</span> <span style="font-size:11px;color:#9ca3af;font-weight:400">${s.adm||""}</span>${(s.admDate&&dk<s.admDate)?`<span style="font-size:10px;background:#eceff1;color:#546e7a;border-radius:8px;padding:1px 6px;margin-left:4px;white-space:nowrap">Not admitted yet · from ${fmtDMY(s.admDate)}</span>`:""}
+      <span class="att-mobile-name">${s.name}</span> <span style="font-size:11px;color:#9ca3af;font-weight:400">${s.adm||""}</span>${(s.admDate&&dk<s.admDate)?`<span style="font-size:10px;background:#eceff1;color:#546e7a;border-radius:8px;padding:1px 6px;margin-left:4px;white-space:nowrap">Not admitted yet · from ${fmtDMY(s.admDate)}</span>`:""}${(s.tcDate&&dk>s.tcDate)?`<span style="font-size:10px;background:#fde8e8;color:#b91c1c;border-radius:8px;padding:1px 6px;margin-left:4px;white-space:nowrap">TC issued · ${fmtDMY(s.tcDate)}</span>`:""}
       ${byLine}
     </div>
     <span class="att-mobile-status">${chip}</span>
@@ -2240,14 +2258,14 @@ function sfBookData() {
   const days = Array.from({length:totalDays},(_,i)=>i+1);
   const dkOf = d => `${year}-${pad(month+1)}-${pad(d)}`;
   const from = dkOf(1), to = dkOf(totalDays);
-  const students = S.students.filter(st=>st.batchId===batchId);
+  const students = S.students.filter(st=>st.batchId===batchId && !tcHiddenOn(st,to));
   const sess = incAtt ? batchSessions(batchId) : {};
   const rows = students.map((st,idx)=>{
     const cells = days.map(d => {
       const dk = dkOf(d);
       const sf = parseFloat((S.shopfloor[dk]||{})[st.id]) || 0;
       let reg = 0;
-      if (incAtt && sess[dk] && !(st.admDate && dk < st.admDate)) {
+      if (incAtt && sess[dk] && !(st.admDate && dk < st.admDate) && !(st.tcDate && dk > st.tcDate)) {
         const r = (S.attendance[dk]||{})[st.id]||{};
         reg = (isP(r.fn)?0.5:0) + (isP(r.an)?0.5:0);
       }
@@ -2368,7 +2386,7 @@ function renderShopfloor() {
   const maxDay = daysInMonth(year, month);
   const d = Math.min(day, maxDay);
   const dk = `${year}-${pad(month+1)}-${pad(d)}`;
-  const students = S.students.filter(s=>s.batchId===batchId);
+  const students = batchStudentsOn(batchId, dk);
   const bOpts = S.batches.map(b=>`<option value="${b.id}"${batchId===b.id?" selected":""}>${b.name}</option>`).join("");
   const mOpts = MONTHS.map((m,i)=>`<option value="${i}"${month===i?" selected":""}>${m}</option>`).join("");
   const dOpts = Array.from({length:maxDay},(_,i)=>`<option value="${i+1}"${d===i+1?" selected":""}>${i+1}</option>`).join("");
@@ -2485,7 +2503,7 @@ function renderAttBook() {
   const {batchId, year, month} = attBookState;
   const bOpts = S.batches.map(b=>`<option value="${b.id}"${batchId===b.id?" selected":""}>${b.name}</option>`).join("");
   const mOpts = MONTHS.map((m,i)=>`<option value="${i}"${month===i?" selected":""}>${m}</option>`).join("");
-  const students = S.students.filter(s=>s.batchId===batchId);
+  const students = batchStudentsOn(batchId, `${year}-${pad(month+1)}-01`);
   const totalDays = daysInMonth(year, month);
   const days = Array.from({length:totalDays},(_,i)=>i+1);
 
@@ -2515,6 +2533,7 @@ function renderAttBook() {
       if (isSun) return `<td class="cell-sun" title="Sunday">-</td>`;
       if (isHol) return `<td class="cell-hol" title="${S.holidays[dk].name}">H</td>`;
       if (s.admDate && dk < s.admDate) return `<td class="cell-pre" title="Not admitted yet (admitted ${fmtDMY(s.admDate)})">–</td>`;
+      if (s.tcDate && dk > s.tcDate) return `<td class="cell-pre" style="font-size:9px" title="TC issued ${fmtDMY(s.tcDate)}">TC</td>`;
       const r = (S.attendance[dk]||{})[s.id]||{fn:"",an:""};
       const {mark,cls} = getCellMark(r.fn, r.an);
       const bgCls = (r.fn==="A"&&r.an==="A")?"cell-absent":"";
@@ -2922,7 +2941,7 @@ function shareAttendanceModal() {
   const maxDay = daysInMonth(year, month);
   const d = Math.min(day, maxDay);
   const dk = `${year}-${pad(month+1)}-${pad(d)}`;
-  const students = S.students.filter(s=>s.batchId===batchId);
+  const students = batchStudentsOn(batchId, dk);
   const batch = S.batches.find(b=>b.id===batchId);
   const bname = batch ? `${batch.trade} ${batch.name}` : "";
   const inst = S.profile?.institute || "Govt ITI Dhanuvachapuram";
@@ -2987,7 +3006,7 @@ function shareAttendanceModal() {
 }
 
 function buildShareText(dk, bname, inst, dateLabel, total, mode) {
-  const students = S.students.filter(s=>s.batchId===S.attState.batchId);
+  const students = batchStudentsOn(S.attState.batchId, dk);
   const isP = v => v==="P"||v==="Pe";
   const NL = "\n";
   const LINE = "------------------------------";
@@ -3148,6 +3167,23 @@ function studentModal(id){
 </div>`);
 }
 
+function tcModal(id){
+  const s=S.students.find(x=>x.id===id);
+  if(!s) return;
+  showModal(`
+<div class="modal-header"><h3>TC issued — ${esc(s.name)}</h3><button class="btn-icon" onclick="closeModal()">✕</button></div>
+<div class="modal-body">
+  <div class="form-group"><label class="form-label">TC issued date</label><input id="m-tcdate" type="date" value="${esc(s.tcDate||fmtDate(TODAY))}"/></div>
+  <div class="form-group"><label class="form-label">Remark <span class="text-muted" style="font-weight:400">(optional)</span></label><input id="m-tcremark" value="${esc(s.tcRemark||"")}" placeholder="e.g. Dropped out / joined elsewhere"/></div>
+  <div class="text-xs text-muted">The student stays in your data and appears in reports up to the TC month. Attendance is counted up to the TC date. From the next month the student is hidden.</div>
+</div>
+<div class="modal-footer">
+  ${s.tcDate?`<button class="btn btn-secondary" style="margin-right:auto;color:#b91c1c" data-action="clear-tc" data-id="${s.id}">Remove TC</button>`:""}
+  <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+  <button class="btn btn-primary" data-action="save-tc" data-id="${s.id}">Save</button>
+</div>`);
+}
+
 function bothModal(sid,dk,fn,an){
   showModal(`
 <div class="modal-header"><h3>Mark both sessions</h3><button class="btn-icon" onclick="closeModal()">✕</button></div>
@@ -3176,7 +3212,7 @@ function printAttBook() {
   const inst = S.profile?.institute || "Govt ITI Dhanuvachapuram";
   const batch = S.batches.find(b=>b.id===batchId);
   const bname = batch?.name||""; const btrade = batch?.trade||""; const acYear = batch?.year||"";
-  const students = S.students.filter(s=>s.batchId===batchId);
+  const students = batchStudentsOn(batchId, `${year}-${pad(month+1)}-01`);
   const totalDays = daysInMonth(year, month);
   const days = Array.from({length:totalDays},(_,i)=>i+1);
   const monthLabel = `${MONTHS[month]} ${year}`;
@@ -3277,6 +3313,7 @@ function printAttBook() {
       if(isSun) return `<td style="${bg};border:1px solid #000;text-align:center;font-size:8px;color:#999">-</td>`;
       if(isHol) return `<td style="${bg};border:1px solid #000;text-align:center;font-size:8px;color:#e65100;font-weight:700">H</td>`;
       if(s.admDate && dk(d)<s.admDate) return `<td style="background:#e0e0e0;border:1px solid #000;text-align:center;font-size:8px;color:#777">&ndash;</td>`;
+      if(s.tcDate && dk(d)>s.tcDate) return `<td style="background:#e0e0e0;border:1px solid #000;text-align:center;font-size:6px;color:#555;font-weight:700">TC</td>`;
       const r=(S.attendance[dk(d)]||{})[s.id]||{fn:"",an:""};
       const{t,c}=cellMark(r.fn,r.an);
       return `<td style="border:1px solid #000;text-align:center;font-size:9px;font-weight:900;color:${c}">${t}</td>`;
@@ -3643,6 +3680,7 @@ function handleChange(e){
   else if(t.id==="hr-pd-date"){S.printDetails.printDate=t.checked;}
   else if(t.id==="hr-pd-sf"){S.printDetails.includeSF=t.checked;}
   // Shopfloor filters
+  else if(t.id==="stud-hidetc"){S.studHideTC=!!t.checked;refreshPage();}
   else if(t.id==="sf-incatt"){sfState.incAtt=!!t.checked;try{localStorage.setItem("iti_sf_incatt",t.checked?"1":"0");}catch(err){}loadShopfloorData();}
   else if(t.id==="sf-only"){sfState.onlySF=!!t.checked;try{localStorage.setItem("iti_sf_only",t.checked?"1":"0");}catch(err){}refreshPage();}
   else if(t.id==="sf-batch"){sfState.batchId=t.value;localStorage.setItem('iti_default_batch',t.value);refreshPage();}
@@ -3764,6 +3802,27 @@ async function handleClick(e){
       else{const s=S.students.find(x=>x.id===editingId);if(s){s.adm=adm;s.name=nm;s.batchId=bid;s.parentPhone=phone;s.admDate=admDate;}}
       sortStudents();
       closeModal();refreshPage();toast("Student saved");
+    }catch(e){toast(e.message,"error");}
+    finally{setLoading(false);}
+    return;
+  }
+  if(a==="tc-student"){tcModal(btn.dataset.id);return;}
+  if(a==="save-tc"||a==="clear-tc"){
+    const st=S.students.find(x=>x.id===btn.dataset.id);
+    if(!st) return;
+    let tcDate="", tcRemark="";
+    if(a==="save-tc"){
+      tcDate=(document.getElementById("m-tcdate")?.value||"").trim();
+      tcRemark=(document.getElementById("m-tcremark")?.value||"").trim();
+      if(!tcDate){toast("Please enter the TC issued date","error");return;}
+    }
+    setLoading(true);
+    try{
+      const upd={...st,tcDate,tcRemark};
+      await saveStudentFS(upd);
+      st.tcDate=tcDate; st.tcRemark=tcRemark;
+      closeModal();refreshPage();
+      toast(a==="save-tc"?"TC issued saved":"TC removed");
     }catch(e){toast(e.message,"error");}
     finally{setLoading(false);}
     return;
@@ -4032,7 +4091,7 @@ async function handleClick(e){
     const d=Math.min(day,daysInMonth(year,month));
     const dk=`${year}-${pad(month+1)}-${pad(d)}`;
     if(!guardNonWorking(dk)) return;
-    const students=S.students.filter(s=>s.batchId===batchId&&!(s.admDate&&dk<s.admDate));
+    const students=S.students.filter(s=>s.batchId===batchId&&!tcHiddenOn(s,dk)&&!(s.admDate&&dk<s.admDate)&&!(s.tcDate&&dk>s.tcDate));
     if(!S.attendance[dk])S.attendance[dk]={};
     students.forEach(s=>S.attendance[dk][s.id]={fn:v,an:v});
     refreshPage();
@@ -4387,7 +4446,7 @@ async function generateParentLink(mode) {
 }
 
 async function pushParentLinkData(token, batchId, dk, inst, bname, mode, uid) {
-  const students = S.students.filter(s=>s.batchId===batchId);
+  const students = batchStudentsOn(batchId, dk);
   const isP = v => v==="P"||v==="Pe";
   const dateObj = new Date(dk + 'T00:00:00');
   const dowFull = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][dateObj.getDay()];
