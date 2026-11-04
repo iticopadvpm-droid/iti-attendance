@@ -341,7 +341,7 @@ import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
          sendPasswordResetEmail, signOut, onAuthStateChanged,
          EmailAuthProvider, reauthenticateWithCredential, updatePassword }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc,
+import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField,
          collection, getDocs, writeBatch, query, where, documentId,
          onSnapshot, enableIndexedDbPersistence }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -2170,22 +2170,14 @@ async function saveSFEntry(dk, sid, val) {
   setSyncStatus("syncing");
   try {
     const ref = sfDayRef(dk);
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      if (val === null) {
-        // Remove entry
-        const data = {...snap.data()};
-        delete data[sid];
-        await setDoc(ref, data);
-        if (S.shopfloor[dk]) delete S.shopfloor[dk][sid];
-      } else {
-        await updateDoc(ref, { [sid]: val });
-        if (!S.shopfloor[dk]) S.shopfloor[dk] = {};
-        S.shopfloor[dk][sid] = val;
-      }
-    } else if (val !== null) {
-      await setDoc(ref, { [sid]: val });
-      S.shopfloor[dk] = { [sid]: val };
+    // merge-writes (no read-modify-write) so quick mark/clear taps can never race or leave a stale entry
+    if (val === null) {
+      await setDoc(ref, { [sid]: deleteField() }, { merge: true });
+      if (S.shopfloor[dk]) delete S.shopfloor[dk][sid];
+    } else {
+      await setDoc(ref, { [sid]: val }, { merge: true });
+      if (!S.shopfloor[dk]) S.shopfloor[dk] = {};
+      S.shopfloor[dk][sid] = val;
     }
     setSyncStatus("ok");
   } catch(e) { setSyncStatus("error"); throw e; }
@@ -2463,7 +2455,7 @@ ${sfTabs()}
 ${students.length ? `
 <div style="margin-bottom:8px;padding:8px 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius2);font-size:12px;display:flex;gap:14px;flex-wrap:wrap">
   <span>SF Credits today: <strong style="color:#b45309">${totalSF.toFixed(2)}</strong></span>
-  <span>Students marked: <strong>${Object.keys(S.shopfloor[dk]||{}).length}</strong></span>
+  <span>Students marked: <strong>${students.filter(st=>parseFloat((S.shopfloor[dk]||{})[st.id])>0).length}</strong></span>
   <span>Below ${PCT_WARN}%: <strong style="color:${belowCnt?"#b91c1c":"#16a34a"}">${belowCnt}</strong></span>
   <span style="margin-left:auto;color:var(--text3);font-size:11px">${dk}</span>
 </div>
