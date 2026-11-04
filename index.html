@@ -1869,6 +1869,7 @@ function renderStudents(){
     <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" id="stud-hidetc" ${S.studHideTC?"checked":""} style="width:auto;cursor:pointer"/> Hide TC issued</label>
   </div>
   <div class="flex gap8">
+    <button class="btn btn-secondary" data-action="export-students" title="Download all student details with attendance % as Excel">&#128200; Export Excel</button>
     <button class="btn btn-secondary" data-action="dl-template" title="Download Excel template">&#11015; Template</button>
     <button class="btn btn-secondary" data-action="bulk-import" title="Import from Excel/CSV">&#128230; Import Excel</button>
     <button class="btn btn-primary" data-action="add-student">+ Add Student</button>
@@ -3790,6 +3791,7 @@ async function handleClick(e){
 
   // Student CRUD
   if(a==="dl-template")  {downloadTemplate();return;}
+  if(a==="export-students"){await exportStudentsExcel();return;}
   if(a==="bulk-import")  {showImportModal();return;}
   if(a==="add-student")  {studentModal("");return;}
   if(a==="edit-student") {studentModal(btn.dataset.id);return;}
@@ -4601,6 +4603,64 @@ function parentLinkModal() {
   <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
   <button class="btn btn-primary" data-action="confirm-parent-link">Generate Link</button>
 </div>`);
+}
+
+// Loads the SheetJS Excel library on demand (same CDN as the import feature)
+function ensureXLSX(){
+  return new Promise((resolve,reject)=>{
+    if(window.XLSX) return resolve();
+    const s=document.createElement("script");
+    s.id="sheetjs-cdn";
+    s.src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+    s.onload=()=>resolve();
+    s.onerror=()=>reject(new Error("Could not load the Excel library. Check your internet connection and try again."));
+    document.head.appendChild(s);
+  });
+}
+
+async function exportStudentsExcel(){
+  setLoading(true,"Preparing Excel...");
+  try{
+    await ensureXLSX();
+    await Promise.all([loadAllAttendance(), loadShopfloor(), loadHolidays()]);
+    const today=fmtDate(TODAY);
+    const y=TODAY.getFullYear(), m=TODAY.getMonth();
+    const mFrom=`${y}-${pad(m+1)}-01`, mTo=`${y}-${pad(m+1)}-${pad(daysInMonth(y,m))}`;
+    let list=S.studFilter==="all"?S.students.slice():S.students.filter(s=>s.batchId===S.studFilter);
+    if(S.studHideTC) list=list.filter(s=>!s.tcDate);
+    const bName=id=>(S.batches.find(b=>b.id===id)||{}).name||"";
+    if(S.studFilter==="all") list.sort((a,b)=>bName(a.batchId).localeCompare(bName(b.batchId)));
+    const sessCache={};
+    const header=["Sl","Adm No","Name","Batch","Trade","Academic Year","Parent Phone","Admission Date","TC Issued Date","TC Remark",
+      "Cumulative Possible","Cumulative Present","Shopfloor Credits","Total Present (incl. Shopfloor)","Cumulative %",
+      "This Month Possible","This Month Present (incl. Shopfloor)","This Month %","More Days Needed for "+PCT_WARN+"%"];
+    const rows=list.map((s,i)=>{
+      const b=S.batches.find(x=>x.id===s.batchId)||{};
+      if(!sessCache[s.batchId]) sessCache[s.batchId]=batchSessions(s.batchId);
+      const sess=sessCache[s.batchId];
+      const cu=studentPossPres(s.id,sess,null,mTo);
+      const sf=sfCredits(s.id,mTo);
+      const totPres=cu.pres+sf;
+      const mo=studentPossPres(s.id,sess,mFrom,mTo);
+      const mSf=sfCreditsRange(s.id,mFrom,mTo);
+      const sh=sfShortage(s.id,sess,mTo);
+      return [i+1,s.adm||"",s.name||"",b.name||"",b.trade||"",b.year||"",s.parentPhone||"",
+        fmtDMY(s.admDate),fmtDMY(s.tcDate),s.tcRemark||"",
+        cu.poss,cu.pres,+sf.toFixed(2),+totPres.toFixed(2),cu.poss>0?totPres/cu.poss:"",
+        mo.poss,+(mo.pres+mSf).toFixed(2),mo.poss>0?(mo.pres+mSf)/mo.poss:"",
+        cu.poss>0?sh.need:""];
+    });
+    const ws=XLSX.utils.aoa_to_sheet([header,...rows]);
+    [14,17].forEach(c=>rows.forEach((_,r)=>{const cell=ws[XLSX.utils.encode_cell({r:r+1,c})];if(cell&&typeof cell.v==="number")cell.z="0%";}));
+    ws["!cols"]=[5,10,28,14,10,12,14,13,13,22,11,11,11,14,11,11,14,11,14].map(w=>({wch:w}));
+    ws["!freeze"]={xSplit:3,ySplit:1};
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,ws,"Students");
+    const bn=S.studFilter==="all"?"All_Batches":bName(S.studFilter).replace(/[^A-Za-z0-9]+/g,"_");
+    XLSX.writeFile(wb,`Students_${bn}_${today}.xlsx`);
+    toast("Excel downloaded ("+list.length+" students)");
+  }catch(e){toast("Export failed: "+e.message,"error");}
+  finally{setLoading(false);}
 }
 
 function downloadTemplate(){
