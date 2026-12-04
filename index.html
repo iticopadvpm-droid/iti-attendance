@@ -4,6 +4,22 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ITI Attendance System</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2563eb">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ITI Attendance">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script>
+// Installable app (PWA): register the service worker and remember the install prompt
+if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
+  window.addEventListener("load",function(){ navigator.serviceWorker.register("sw.js").catch(function(){}); });
+}
+window.addEventListener("beforeinstallprompt",function(e){ e.preventDefault(); window.__pwaPrompt=e; });
+window.addEventListener("appinstalled",function(){ window.__pwaPrompt=null; });
+</script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -1805,7 +1821,19 @@ function renderHelp(){
   <summary style="cursor:pointer;padding:12px 14px;font-weight:700;font-size:14px">${sec.t}</summary>
   <ul style="margin:0;padding:0 14px 12px 32px;font-size:13px;line-height:1.7;color:var(--text)">${sec.li.map(x=>`<li style="margin-bottom:4px">${x}</li>`).join("")}</ul>
 </details>`).join("");
+  const isStandalone = window.matchMedia && window.matchMedia("(display-mode: standalone)").matches;
+  const installCard = isStandalone ? "" : `
+<div class="card mb12"><div class="card-body" style="padding:14px 16px;background:var(--accent-bg);border:1px solid var(--accent-border);border-radius:var(--radius)">
+  <div style="font-weight:700;margin-bottom:6px">📲 App ആയി install ചെയ്യാം</div>
+  <div style="font-size:13px;line-height:1.7">
+    <b>Android (Chrome):</b> മുകളിലെ ⋮ മെനു → <b>Install app</b> / <b>Add to Home screen</b>.<br>
+    <b>iPhone (Safari):</b> Share ബട്ടൺ → <b>Add to Home Screen</b>.<br>
+    <b>Computer (Chrome / Edge):</b> address bar-ലെ <b>Install</b> ഐക്കൺ.
+  </div>
+  ${window.__pwaPrompt?`<button class="btn btn-primary btn-sm" style="margin-top:10px" data-action="pwa-install">📲 Install app</button>`:""}
+</div></div>`;
   return `
+${installCard}
 <div class="card mb12"><div class="card-body" style="padding:14px 16px">
   <div style="font-size:16px;font-weight:700;margin-bottom:4px">📘 ITI Attendance – ഉപയോഗ സഹായി</div>
   <div class="text-xs text-muted">ഓരോ തലക്കെട്ടിലും tap ചെയ്താൽ വിവരങ്ങൾ കാണാം.</div>
@@ -3807,6 +3835,11 @@ async function handleClick(e){
   if(a==="go-attendance"){S.page="attendance"; loadAttPageData();return;}
   if(a==="go-monthly")   {S.page="monthly";   refreshPage();return;}
   if(a==="go-halfyear")  {S.page="halfyear";  refreshPage();return;}
+  if(a==="pwa-install"){
+    const pr=window.__pwaPrompt;
+    if(pr){ pr.prompt(); try{ await pr.userChoice; }catch(e){} window.__pwaPrompt=null; refreshPage(); }
+    return;
+  }
   if(a==="go-attbook")   {S.page="attbook";   loadAttBookData();return;}
 
   // Batch CRUD
