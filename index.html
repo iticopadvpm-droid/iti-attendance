@@ -1762,6 +1762,49 @@ function updateInstallBtn(){
 }
 window.__pwaUpdate = updateInstallBtn;
 
+async function pwaCheckModal(){
+  const ua=navigator.userAgent||"";
+  const rows=[]; // [ok(true/false/null), label, detail]
+  const add=(ok,label,detail)=>rows.push([ok,label,detail||""]);
+  const inApp=/; wv\)|FBAN|FBAV|Instagram|WhatsApp|Telegram|Line\/|Snapchat|MiuiBrowser.*Version\/4\.0/i.test(ua);
+  const cm=ua.match(/(?:Chrome|CriOS)\/(\d+)/);
+  add(location.protocol==="https:","Secure link (https)",location.protocol);
+  add(!inApp,"Opened in a real browser (not WhatsApp / in-app)",inApp?"This looks like an in-app browser — open in Chrome":"OK");
+  add(!!cm,"Chrome browser",cm?("Chrome "+cm[1]):(/SamsungBrowser/.test(ua)?"Samsung Internet":/Firefox/.test(ua)?"Firefox":/Safari/.test(ua)&&pwaIsIOS()?"Safari (iPhone)":"Other browser"));
+  add(!pwaIsStandalone(),"Not already installed",pwaIsStandalone()?"Already running as an installed app":"OK");
+  try{
+    const l=document.querySelector('link[rel=manifest]');
+    const r=await fetch(l.href,{cache:"no-store"}); const j=await r.json();
+    const ic=(j.icons||[]).map(i=>i.sizes).join(", ");
+    add(r.ok&&!!j.name&&(j.icons||[]).length>=2,"App manifest loads",r.status+" · "+(j.name||"no name")+" · icons "+ic);
+  }catch(e){ add(false,"App manifest loads","Could not load manifest.webmanifest"); }
+  try{
+    const reg=await navigator.serviceWorker.getRegistration();
+    add(!!(reg&&reg.active),"Service worker active",reg?(reg.active?"active":"installing – wait and retry"):"not registered");
+  }catch(e){ add(false,"Service worker active","not supported"); }
+  add(!!window.__pwaPrompt,"Browser offered the install prompt",window.__pwaPrompt?"Yes – press Install":"Not yet");
+  const bad=rows.find(r=>r[0]===false);
+  let advice;
+  if(window.__pwaPrompt) advice="Everything is ready. Tap <b>Install now</b>.";
+  else if(inApp) advice="You opened the link inside another app (WhatsApp etc.). Tap ⋮ and choose <b>Open in Chrome</b>, then try again.";
+  else if(rows[3][0]===false) advice="The app is already installed on this phone. Open it from the home screen / app list.";
+  else if(bad) advice="Problem found above (marked ✖). Send me a screenshot of this box.";
+  else advice="All checks pass but Chrome has not offered the prompt yet. Open Chrome ⋮ menu → look for <b>Install app</b>. If you only see <b>Add to Home screen</b>, tap it – then choose <b>Install</b> if asked. Also try closing the tab, reopening the link in Chrome and waiting 10 seconds.";
+  showModal(`
+<div class="modal-header"><h3>📲 Install check</h3><button class="btn-icon" onclick="closeModal()">✕</button></div>
+<div class="modal-body">
+  <div style="font-size:13px;line-height:1.6">
+    ${rows.map(r=>`<div style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--border)"><span>${r[0]===true?"✅":r[0]===false?"❌":"•"}</span><span><b>${esc(r[1])}</b><br><span class="text-muted" style="font-size:12px;word-break:break-word">${esc(r[2])}</span></span></div>`).join("")}
+  </div>
+  <div style="margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--accent-bg);border:1px solid var(--accent-border);font-size:13px;line-height:1.6">${advice}</div>
+  <div class="text-xs text-muted" style="margin-top:8px;word-break:break-word">${esc(ua)}</div>
+</div>
+<div class="modal-footer">
+  <button class="btn btn-secondary" onclick="closeModal()">Close</button>
+  ${window.__pwaPrompt?`<button class="btn btn-primary" data-action="pwa-install">Install now</button>`:""}
+</div>`);
+}
+
 function bindApp(){
   document.querySelectorAll(".nav-item[data-page]").forEach(b=>{
     b.addEventListener("click",()=>{
@@ -1855,7 +1898,10 @@ function renderHelp(){
     <b>Computer (Chrome / Edge):</b> address bar-ലെ <b>Install</b> ഐക്കൺ.<br>
     <span style="color:var(--text2)">⚠️ WhatsApp-ലെ ലിങ്ക് തുറന്നാൽ app-നുള്ളിലെ browser ആണ് വരുന്നത് – അതിൽ install ആവില്ല. ⋮ → <b>Open in Chrome</b> (iPhone-ൽ <b>Open in Safari</b>) തിരഞ്ഞെടുക്കുക.</span>
   </div>
-  ${window.__pwaPrompt?`<button class="btn btn-primary btn-sm" style="margin-top:10px" data-action="pwa-install">📲 Install app</button>`:""}
+  <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+    ${window.__pwaPrompt?`<button class="btn btn-primary btn-sm" data-action="pwa-install">📲 Install app</button>`:""}
+    <button class="btn btn-secondary btn-sm" data-action="pwa-check">🔍 Install not working? Check</button>
+  </div>
 </div></div>`;
   return `
 ${installCard}
@@ -3860,16 +3906,17 @@ async function handleClick(e){
   if(a==="go-attendance"){S.page="attendance"; loadAttPageData();return;}
   if(a==="go-monthly")   {S.page="monthly";   refreshPage();return;}
   if(a==="go-halfyear")  {S.page="halfyear";  refreshPage();return;}
+  if(a==="pwa-check"){ pwaCheckModal(); return; }
   if(a==="pwa-install"){
     const pr=window.__pwaPrompt;
     if(pr){
       pr.prompt();
       let r=null; try{ r=await pr.userChoice; }catch(e){}
-      window.__pwaPrompt=null; updateInstallBtn();
+      window.__pwaPrompt=null; updateInstallBtn(); closeModal();
       if(S.page==="help") refreshPage();
     } else {
-      // No install prompt (e.g. iPhone Safari): open the Help page with the steps
-      S.page="help"; refreshPage();
+      // No install prompt (iPhone Safari, in-app browser, or Chrome has not offered it): show what is wrong
+      pwaCheckModal();
     }
     return;
   }
