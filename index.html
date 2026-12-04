@@ -1671,6 +1671,7 @@ const NAV=[
   {id:"shopfloor",  label:"Shopfloor",         icon:"🏭"},
   {sep:true},
   {id:"settings",  label:"Settings",        icon:"⚙️"},
+  {id:"help",      label:"Help",            icon:"❓"},
 ];
 
 function renderApp(){
@@ -1752,6 +1753,66 @@ function refreshPage(){
   bindPageEvents();
 }
 
+// ============================================================
+// HELP — Malayalam short user guide
+// ============================================================
+function renderHelp(){
+  const sections = [
+    {t:"1. തുടങ്ങാൻ", open:true, li:[
+      "Link തുറന്ന് <b>Register</b> ചെയ്യുക (email + password), പിന്നീട് <b>Login</b> ചെയ്യുക.",
+      "4 അക്ക <b>PIN</b> സെറ്റ് ചെയ്താൽ app <b>Lock</b> ചെയ്യാം.",
+      "Password മാറ്റാൻ: <b>Settings → Change Password</b>."
+    ]},
+    {t:"2. Batch ചേർക്കുക", li:[
+      "<b>Batches</b> മെനുവിൽ പോയി batch name, trade, year എന്നിവ നൽകി save ചെയ്യുക."
+    ]},
+    {t:"3. Students ചേർക്കുക", li:[
+      "<b>Students</b> മെനുവിൽ ഓരോരുത്തരെയും add ചെയ്യാം. അല്ലെങ്കിൽ <b>Template</b> download ചെയ്ത് Excel ഫയലിൽ വിവരങ്ങൾ നൽകി <b>Import Excel</b> ചെയ്യാം.",
+      "<b>Parent Phone</b>, <b>Admission Date</b> എന്നിവ optional ആണ്. നമ്പറിൽ tap ചെയ്താൽ call ചെയ്യാം.",
+      "<b>Admission Date</b> കൊടുത്താൽ ആ തീയതി മുതലുള്ള attendance മാത്രമേ count ചെയ്യൂ (late admission).",
+      "Dropout ആയവർക്ക് 📄 button വഴി <b>TC issued</b> കൊടുക്കാം. TC മാസം വരെ report-ൽ കാണും, അതിനുശേഷമുള്ള മാസങ്ങളിൽ കാണില്ല. Data delete ആകില്ല.",
+      "<b>Export Excel</b>: എല്ലാ student details-ഉം attendance % സഹിതം Excel ആയി download ചെയ്യാം."
+    ]},
+    {t:"4. Attendance mark ചെയ്യാൻ", li:[
+      "<b>Mark Attendance</b> → Batch, Month, Date തിരഞ്ഞെടുക്കുക.",
+      "ഓരോ student-ന്റെയും button രണ്ടായി പിരിഞ്ഞിരിക്കുന്നു: <b>മുകൾ ഭാഗം = FN</b>, <b>താഴെ ഭാഗം = AN</b>. Tap ചെയ്ത് Present / Absent / Permission / Leave മാറ്റാം. രണ്ടും ചേർന്ന് <b>Full day</b>.",
+      "എല്ലാവരെയും ഒരുമിച്ച് mark ചെയ്യാൻ <b>All Present / All Absent</b> ഉപയോഗിക്കുക. തെറ്റിയാൽ <b>Unmark / Clear All</b>.",
+      "<b>Share</b> വഴി absent list WhatsApp-ൽ അയയ്ക്കാം.",
+      "Holiday / Sunday-യിൽ mark ചെയ്യാൻ ശ്രമിച്ചാൽ warning വരും."
+    ]},
+    {t:"5. Holiday mark ചെയ്യാൻ", li:[
+      "<b>Attendance Book</b> പേജിൽ calendar-ൽ ഒന്നിലധികം ദിവസങ്ങൾ ഒരുമിച്ച് select ചെയ്ത് holiday ആക്കാം. Holiday, Sunday എന്നിവ attendance-ൽ count ആകില്ല."
+    ]},
+    {t:"6. Reports", li:[
+      "<b>Attendance Book</b>: മാസത്തെ register. Month, Cumulative Present / % കാണാം. <b>Print</b> എടുക്കാം.",
+      "<b>Monthly Report</b>, <b>H1/H2 Report</b>: Shortage ഉള്ളവരെ എളുപ്പം കണ്ടെത്താം. Print-ന് മുമ്പ് print details-ൽ പേര്, <b>Position</b> (Guest Instructor ഉൾപ്പെടെ), trade എന്നിവ ശരിയാക്കുക.",
+      "<b>Possible days</b>: ഒരു ദിവസം batch-ൽ ആരുടെയെങ്കിലും attendance mark ചെയ്താൽ അത് എല്ലാവർക്കും possible ദിവസമാണ്."
+    ]},
+    {t:"7. Parent Link", li:[
+      "ഓരോ batch-നും <b>Parent Link</b> ഉണ്ടാക്കാം. Parents-ന് login ഇല്ലാതെ ഇന്നത്തെ attendance കാണാം. Link ഒരിക്കൽ ഉണ്ടാക്കിയാൽ എപ്പോഴും <b>View / Copy</b> ചെയ്യാം."
+    ]},
+    {t:"8. Shopfloor (പണിപ്പുരയിൽ)", li:[
+      "Extra class credit (¼, ⅓, ½, 1) <b>Present</b>-ലേക്ക് മാത്രം ചേരും, <b>Possible</b> കൂടില്ല.",
+      "80%-ൽ താഴെയുള്ളവർക്ക് എത്ര ദിവസം കൂടി വേണം എന്ന് കാണിക്കും. <b>Shopfloor book</b>-ൽ മാസത്തെ വിവരങ്ങൾ കാണാം."
+    ]},
+    {t:"9. ശ്രദ്ധിക്കാൻ", li:[
+      "പുതിയ version ലഭിക്കാൻ page <b>refresh</b> (Ctrl+Shift+R) ചെയ്യുക.",
+      "ഉപയോഗം കഴിഞ്ഞാൽ <b>Lock</b> ചെയ്യുക."
+    ]}
+  ];
+  const body = sections.map(sec=>`
+<details${sec.open?" open":""} style="border:1px solid var(--border);border-radius:var(--radius);margin-bottom:8px;background:var(--surface,#fff)">
+  <summary style="cursor:pointer;padding:12px 14px;font-weight:700;font-size:14px">${sec.t}</summary>
+  <ul style="margin:0;padding:0 14px 12px 32px;font-size:13px;line-height:1.7;color:var(--text)">${sec.li.map(x=>`<li style="margin-bottom:4px">${x}</li>`).join("")}</ul>
+</details>`).join("");
+  return `
+<div class="card mb12"><div class="card-body" style="padding:14px 16px">
+  <div style="font-size:16px;font-weight:700;margin-bottom:4px">📘 ITI Attendance – ഉപയോഗ സഹായി</div>
+  <div class="text-xs text-muted">ഓരോ തലക്കെട്ടിലും tap ചെയ്താൽ വിവരങ്ങൾ കാണാം.</div>
+</div></div>
+${body}`;
+}
+
 function renderPage(){
   switch(S.page){
     case"dashboard": return renderDashboard();
@@ -1763,6 +1824,7 @@ function renderPage(){
     case"attbook":   return renderAttBook();
     case"shopfloor": return renderShopfloor();
     case"settings":  return renderSettings();
+    case"help":      return renderHelp();
     default: return "";
   }
 }
