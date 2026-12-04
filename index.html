@@ -17,8 +17,8 @@
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   window.addEventListener("load",function(){ navigator.serviceWorker.register("sw.js").catch(function(){}); });
 }
-window.addEventListener("beforeinstallprompt",function(e){ e.preventDefault(); window.__pwaPrompt=e; });
-window.addEventListener("appinstalled",function(){ window.__pwaPrompt=null; });
+window.addEventListener("beforeinstallprompt",function(e){ e.preventDefault(); window.__pwaPrompt=e; if(window.__pwaUpdate) window.__pwaUpdate(); });
+window.addEventListener("appinstalled",function(){ window.__pwaPrompt=null; window.__pwaInstalled=true; if(window.__pwaUpdate) window.__pwaUpdate(); });
 </script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -83,6 +83,9 @@ tbody tr:hover{background:var(--surface2)}
 .sidebar.collapsed:not(.mobile-open) .sidebar-footer .btn{font-size:0;padding:8px}
 .sidebar-toggle{display:none;background:none;border:none;font-size:24px;cursor:pointer;padding:2px 8px;color:var(--text2);line-height:1;margin-right:6px;border-radius:6px;flex-shrink:0}
 .sidebar-toggle:hover{background:var(--surface2)}
+.install-top{display:none;align-items:center;gap:6px;background:var(--accent);color:#fff;border:none;border-radius:999px;padding:6px 14px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;font-family:inherit}
+.install-top:hover{filter:brightness(1.08)}
+@media(max-width:700px){.install-top{padding:6px 10px;font-size:12px}.install-top .it-long{display:none}}
 @media(max-width:700px){
   .sidebar-toggle{display:block!important}
   .app{position:relative}
@@ -1728,6 +1731,7 @@ function renderApp(){
       <button class="sidebar-toggle" id="sidebar-toggle" onclick="toggleSidebar()">☰</button>
       <h2 id="page-title">${NAV.find(n=>n.id===S.page)?.label||""}</h2>
       <div class="flex" style="gap:10px">
+        <button class="install-top" id="btn-install-top" data-action="pwa-install" title="Install this app on your device">📲 <span>Install<span class="it-long"> app</span></span></button>
         <span class="text-sm text-muted">${today}</span>
         <span class="badge badge-accent">${p.name||""}</span>
       </div>
@@ -1736,7 +1740,24 @@ function renderApp(){
   </div>
 </div>`;
   bindApp();
+  updateInstallBtn();
 }
+
+function pwaIsStandalone(){
+  try{ return (window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone===true; }catch(e){ return false; }
+}
+function pwaIsIOS(){
+  const ua=navigator.userAgent||"";
+  return /iPad|iPhone|iPod/.test(ua) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
+}
+// Show the top-bar Install button only when installing is possible
+function updateInstallBtn(){
+  const b=document.getElementById("btn-install-top");
+  if(!b) return;
+  const show = !pwaIsStandalone() && !window.__pwaInstalled && (!!window.__pwaPrompt || pwaIsIOS());
+  b.style.display = show ? "inline-flex" : "none";
+}
+window.__pwaUpdate = updateInstallBtn;
 
 function bindApp(){
   document.querySelectorAll(".nav-item[data-page]").forEach(b=>{
@@ -3837,7 +3858,15 @@ async function handleClick(e){
   if(a==="go-halfyear")  {S.page="halfyear";  refreshPage();return;}
   if(a==="pwa-install"){
     const pr=window.__pwaPrompt;
-    if(pr){ pr.prompt(); try{ await pr.userChoice; }catch(e){} window.__pwaPrompt=null; refreshPage(); }
+    if(pr){
+      pr.prompt();
+      let r=null; try{ r=await pr.userChoice; }catch(e){}
+      window.__pwaPrompt=null; updateInstallBtn();
+      if(S.page==="help") refreshPage();
+    } else {
+      // No install prompt (e.g. iPhone Safari): open the Help page with the steps
+      S.page="help"; refreshPage();
+    }
     return;
   }
   if(a==="go-attbook")   {S.page="attbook";   loadAttBookData();return;}
