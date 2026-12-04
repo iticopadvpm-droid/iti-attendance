@@ -1757,6 +1757,8 @@ function pwaIsIOS(){
 function updateInstallBtn(){
   const b=document.getElementById("btn-install-top");
   if(!b) return;
+  // The top bar is outside #page-content, so bind the click here directly
+  if(!b.__bound){ b.__bound=true; b.addEventListener("click",e=>{ e.preventDefault(); handleClick({target:b}); }); }
   const show = !pwaIsStandalone() && !window.__pwaInstalled && (!!window.__pwaPrompt || pwaIsMobile());
   b.style.display = show ? "inline-flex" : "none";
 }
