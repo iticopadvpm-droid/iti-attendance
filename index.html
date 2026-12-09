@@ -4286,6 +4286,19 @@ async function handleClick(e){
     const dk=`${year}-${pad(month+1)}-${pad(d)}`;
     if(!guardNonWorking(dk)) return;
     const students=S.students.filter(s=>s.batchId===batchId&&!tcHiddenOn(s,dk)&&!(s.admDate&&dk<s.admDate)&&!(s.tcDate&&dk>s.tcDate));
+    // Protect already-marked attendance: ask before overwriting different marks
+    {
+      const dayAtt=S.attendance[dk]||{};
+      const changed=students.filter(s=>{const r=dayAtt[s.id];return r&&((r.fn&&r.fn!==v)||(r.an&&r.an!==v));});
+      if(changed.length){
+        const cnt={};
+        changed.forEach(s=>{const r=dayAtt[s.id];[r.fn,r.an].forEach(x=>{if(x&&x!==v)cnt[x]=(cnt[x]||0)+1;});});
+        const nm={P:"Present",A:"Absent",Pe:"Permission",CL:"CL",ML:"ML"};
+        const det=Object.entries(cnt).map(([k,n])=>`${nm[k]||k}: ${n} session${n>1?"s":""}`).join(", ");
+        const lblV=nm[v]||v;
+        if(!confirm(`⚠️ Attendance is already marked for ${changed.length} student${changed.length>1?"s":""} on this date (${det}).\n\nMark ALL as ${lblV}? The existing marks will be replaced.`)) return;
+      }
+    }
     if(!S.attendance[dk])S.attendance[dk]={};
     students.forEach(s=>S.attendance[dk][s.id]={fn:v,an:v});
     refreshPage();
