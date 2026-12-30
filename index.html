@@ -430,6 +430,8 @@ let S = {
   syncStatus: "ok",     // ok | syncing | error
   holidays: {},         // { "YYYY-MM-DD": { name: "Onam" } }
   shopfloor: {},        // { "YYYY-MM-DD": { studentId: 0.25|0.33|0.5|1.0 } }
+  aadhaar: {},          // { studentId: "12 digits" } — private collection
+  aadhaarOK: true,
   acdInstructors: [],   // [{id,name,pinHash,batchIds,active}]
   acdLink: null,        // {token, created}
   acdLog: [],           // [{name,batchName,count,at,byId}]
@@ -451,6 +453,9 @@ const batchesRef   = () => collection(db, userPath(), "batches");
 const batchRef     = (id) => doc(db, userPath(), "batches", id);
 const studentsRef  = () => collection(db, userPath(), "students");
 const studentRef   = (id) => doc(db, userPath(), "students", id);
+// Aadhaar is kept OUTSIDE /instructors (which parent links can read) — owner-only Firestore rule
+const aadhaarRef   = (sid) => doc(db, "private_ids", S.user.uid, "students", sid);
+const aadhaarCol   = () => collection(db, "private_ids", S.user.uid, "students");
 const attRef       = (dk) => doc(db, userPath(), "attendance", dk);
 const attColRef    = () => collection(db, userPath(), "attendance");
 const holidaysRef   = () => collection(db, userPath(), "holidays");
@@ -536,6 +541,26 @@ async function loadStudents() {
   S.students = snap.docs.map(d=>({id:d.id,...d.data()}));
   sortStudents();
 }
+
+async function loadAadhaar(){
+  try{
+    const snap=await getDocs(aadhaarCol());
+    const m={}; snap.docs.forEach(d=>{m[d.id]=d.data().aadhaar||"";});
+    S.aadhaar=m; S.aadhaarOK=true;
+  }catch(e){ S.aadhaar={}; S.aadhaarOK=false; }
+}
+async function saveAadhaar(sid,num){
+  if(num) await setDoc(aadhaarRef(sid),{aadhaar:num});
+  else await deleteDoc(aadhaarRef(sid));
+  if(num) S.aadhaar[sid]=num; else delete S.aadhaar[sid];
+}
+async function removeAadhaarFor(ids){
+  for(const id of ids){ try{ await deleteDoc(aadhaarRef(id)); delete S.aadhaar[id]; }catch(e){} }
+}
+const cleanAadhaar = v => String(v||"").replace(/[\s-]/g,"");
+const maskAadhaar  = v => v ? "XXXX XXXX "+v.slice(-4) : "";
+const fmtAadhaar   = v => v ? v.replace(/(\d{4})(?=\d)/g,"$1 ") : "";
+const telLink = (num,who) => num?`<a href="tel:${esc(String(num).replace(/[^\d+]/g,""))}" style="color:var(--primary,#1a73e8);text-decoration:none;font-weight:500;white-space:nowrap" title="Call ${who}">📞 ${esc(num)}</a>`:"&mdash;";
 
 async function saveStudentFS(student) {
   setSyncStatus("syncing");
@@ -1866,7 +1891,7 @@ function renderHelp(){
     ]},
     {t:"3. Students ചേർക്കുക", li:[
       "<b>Students</b> മെനുവിൽ ഓരോരുത്തരെയും add ചെയ്യാം. അല്ലെങ്കിൽ <b>Template</b> download ചെയ്ത് Excel ഫയലിൽ വിവരങ്ങൾ നൽകി <b>Import Excel</b> ചെയ്യാം.",
-      "<b>Parent Phone</b>, <b>Admission Date</b> എന്നിവ optional ആണ്. നമ്പറിൽ tap ചെയ്താൽ call ചെയ്യാം.",
+      "<b>Mother / Father / Student Phone</b>, <b>Aadhaar</b>, <b>Admission Date</b> എന്നിവ optional ആണ്. നമ്പറിൽ tap ചെയ്താൽ call ചെയ്യാം. <b>🖨️ Print</b> – batch തിരിച്ച് student details print ചെയ്യാം.",
       "<b>Admission Date</b> കൊടുത്താൽ ആ തീയതി മുതലുള്ള attendance മാത്രമേ count ചെയ്യൂ (late admission).",
       "Dropout ആയവർക്ക് 📄 button വഴി <b>TC issued</b> കൊടുക്കാം. TC മാസം വരെ report-ൽ കാണും, അതിനുശേഷമുള്ള മാസങ്ങളിൽ കാണില്ല. Data delete ആകില്ല.",
       "<b>Export Excel</b>: എല്ലാ student details-ഉം attendance % സഹിതം Excel ആയി download ചെയ്യാം."
@@ -2034,26 +2059,28 @@ function renderStudents(){
   const rows=filt.map(s=>{
     const b=S.batches.find(x=>x.id===s.batchId);
     const tcTag=s.tcDate?`<div style="font-size:10px;font-weight:600;color:#b91c1c">TC issued ${fmtDMY(s.tcDate)}${s.tcRemark?" · "+esc(s.tcRemark):""}</div>`:"";
-    return`<tr${s.tcDate?' style="opacity:.7"':""}><td>${s.adm}</td><td class="fw500">${s.name}${tcTag}${s.admDate?`<div style="font-size:10px;font-weight:400;color:var(--text3)">Admitted ${fmtDMY(s.admDate)}</div>`:""}</td><td>${b?b.name:"-"}</td><td style="white-space:nowrap">${s.parentPhone?`<a href="tel:${esc(String(s.parentPhone).replace(/[^\d+]/g,""))}" style="color:var(--primary,#1a73e8);text-decoration:none;font-weight:500" title="Call parent">📞 ${esc(s.parentPhone)}</a>`:"&mdash;"}</td>
+    return`<tr${s.tcDate?' style="opacity:.7"':""}><td>${s.adm}</td><td class="fw500">${s.name}${tcTag}${s.admDate?`<div style="font-size:10px;font-weight:400;color:var(--text3)">Admitted ${fmtDMY(s.admDate)}</div>`:""}</td><td>${b?b.name:"-"}</td><td>${telLink(s.parentPhone,"mother")}</td><td>${telLink(s.fatherPhone,"father")}</td><td>${telLink(s.studentPhone,"student")}</td><td style="white-space:nowrap;font-size:12px">${maskAadhaar(S.aadhaar[s.id])||"&mdash;"}</td>
     <td><button class="btn-icon" data-action="edit-student" data-id="${s.id}">✏️</button>
     <button class="btn-icon" data-action="tc-student" data-id="${s.id}" title="${s.tcDate?"Edit / remove TC":"Issue TC"}">📄</button>
     <button class="btn-icon" data-action="del-student" data-id="${s.id}">🗑️</button></td></tr>`;
-  }).join("")||`<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text3)">No students found.</td></tr>`;
+  }).join("")||`<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text3)">No students found.</td></tr>`;
   return`
 <div class="flex flex-between mb16">
   <div class="flex gap8" style="align-items:center;flex-wrap:wrap">
     <select style="width:220px" id="batch-filter"><option value="all">All batches</option>${bOpts}</select>
     <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" id="stud-hidetc" ${S.studHideTC?"checked":""} style="width:auto;cursor:pointer"/> Hide TC issued</label>
   </div>
-  <div class="flex gap8">
+  <div class="flex gap8" style="flex-wrap:wrap">
+    <button class="btn btn-secondary" data-action="print-students" title="Print student details batch wise">🖨️ Print</button>
     <button class="btn btn-secondary" data-action="export-students" title="Download all student details with attendance % as Excel">&#128200; Export Excel</button>
     <button class="btn btn-secondary" data-action="dl-template" title="Download Excel template">&#11015; Template</button>
     <button class="btn btn-secondary" data-action="bulk-import" title="Import from Excel/CSV">&#128230; Import Excel</button>
     <button class="btn btn-primary" data-action="add-student">+ Add Student</button>
   </div>
 </div>
-<div class="card p0"><table>
-  <thead><tr><th>Adm No</th><th>Name</th><th>Batch</th><th>Parent Phone</th><th>Actions</th></tr></thead>
+${S.aadhaarOK?"":`<div style="margin-bottom:10px;padding:8px 12px;background:#fef9c3;border:1px solid #fde047;border-radius:8px;font-size:12px;color:#854d0e">⚠️ Aadhaar numbers cannot be saved yet: the Firestore rule for <b>private_ids</b> is not added. All other details work normally.</div>`}
+<div class="card p0" style="overflow-x:auto"><table>
+  <thead><tr><th>Adm No</th><th>Name</th><th>Batch</th><th>Mother</th><th>Father</th><th>Student</th><th>Aadhaar</th><th>Actions</th></tr></thead>
   <tbody>${rows}</tbody>
 </table></div>`;
 }
@@ -3361,7 +3388,10 @@ function studentModal(id){
   <div class="form-group"><label class="form-label">Admission number</label><input id="m-sadm" value="${s.adm||""}" placeholder="e.g. 593"/></div>
   <div class="form-group"><label class="form-label">Student name</label><input id="m-sname" value="${s.name||""}" placeholder="Full name in CAPITALS"/></div>
   <div class="form-group"><label class="form-label">Batch</label><select id="m-sbatch"><option value="">Select batch...</option>${bOpts}</select></div>
-  <div class="form-group"><label class="form-label">Parent phone <span class="text-muted" style="font-weight:400">(optional)</span></label><input id="m-sphone" type="tel" inputmode="tel" value="${esc(s.parentPhone||"")}" placeholder="e.g. 9847000000"/></div>
+  <div class="form-group"><label class="form-label">Mother's phone <span class="text-muted" style="font-weight:400">(optional)</span></label><input id="m-sphone" type="tel" inputmode="tel" value="${esc(s.parentPhone||"")}" placeholder="e.g. 9847000000"/></div>
+  <div class="form-group"><label class="form-label">Father's phone <span class="text-muted" style="font-weight:400">(optional)</span></label><input id="m-sfphone" type="tel" inputmode="tel" value="${esc(s.fatherPhone||"")}" placeholder="e.g. 9847000000"/></div>
+  <div class="form-group"><label class="form-label">Student's phone <span class="text-muted" style="font-weight:400">(optional)</span></label><input id="m-sstphone" type="tel" inputmode="tel" value="${esc(s.studentPhone||"")}" placeholder="e.g. 9847000000"/></div>
+  <div class="form-group"><label class="form-label">Aadhaar number <span class="text-muted" style="font-weight:400">(optional)</span></label><input id="m-saadhaar" inputmode="numeric" maxlength="14" autocomplete="off" value="${esc(fmtAadhaar(S.aadhaar[s.id]))}" placeholder="12 digits" ${S.aadhaarOK?"":"disabled"}/></div>
   <div class="form-group"><label class="form-label">Admission date <span class="text-muted" style="font-weight:400">(optional — for late admissions)</span></label><input id="m-sadmdate" type="date" value="${esc(s.admDate||"")}"/>
   <div class="text-xs text-muted" style="margin-top:3px">Attendance is counted from this date. Leave blank to count from the first day.</div></div>
 </div>
@@ -3936,7 +3966,7 @@ async function loadAttPageData(){
 
 async function loadStudentsPageData(){
   setLoading(true);
-  try{ await loadStudents(); refreshPage(); }
+  try{ await Promise.all([loadStudents(), loadAadhaar()]); refreshPage(); }
   catch(e){toast(e.message,"error");refreshPage();}
   finally{setLoading(false);}
 }
@@ -4000,7 +4030,9 @@ async function handleClick(e){
       async ()=>{
         setLoading(true);
         try{
+          const gone=S.students.filter(s=>s.batchId===batchId).map(s=>s.id);
           await deleteBatchFS(batchId);
+          await removeAadhaarFor(gone);
           S.batches=S.batches.filter(b=>b.id!==batchId);
           S.students=S.students.filter(s=>s.batchId!==batchId);
           refreshPage();toast("Batch deleted");
@@ -4014,6 +4046,8 @@ async function handleClick(e){
   // Student CRUD
   if(a==="dl-template")  {downloadTemplate();return;}
   if(a==="export-students"){await exportStudentsExcel();return;}
+  if(a==="print-students"){printStudentsModal();return;}
+  if(a==="do-print-students"){printStudents();return;}
   if(a==="bulk-import")  {showImportModal();return;}
   if(a==="add-student")  {studentModal("");return;}
   if(a==="edit-student") {studentModal(btn.dataset.id);return;}
@@ -4022,6 +4056,10 @@ async function handleClick(e){
     const nm=document.getElementById("m-sname").value.trim().toUpperCase();
     const bid=document.getElementById("m-sbatch").value;
     const phone=document.getElementById("m-sphone").value.trim();
+    const fatherPhone=document.getElementById("m-sfphone").value.trim();
+    const studentPhone=document.getElementById("m-sstphone").value.trim();
+    const aadhaar=cleanAadhaar(document.getElementById("m-saadhaar").value);
+    if(aadhaar && !/^\d{12}$/.test(aadhaar)){toast("Aadhaar number must be 12 digits","error");return;}
     const admDate=(document.getElementById("m-sadmdate")?.value||"").trim();
     if(!nm||!bid){toast("Name and batch required","error");return;}
     // Check duplicate admission number within same batch
@@ -4034,12 +4072,16 @@ async function handleClick(e){
     try{
       const id=editingId||uid();
       const old=S.students.find(x=>x.id===id)||{};
-      const student={...old,id,adm,name:nm,batchId:bid,parentPhone:phone,admDate};
+      const student={...old,id,adm,name:nm,batchId:bid,parentPhone:phone,fatherPhone,studentPhone,admDate};
       await saveStudentFS(student);
       if(!editingId) S.students.push(student);
-      else{const s=S.students.find(x=>x.id===editingId);if(s){s.adm=adm;s.name=nm;s.batchId=bid;s.parentPhone=phone;s.admDate=admDate;}}
+      else{const s=S.students.find(x=>x.id===editingId);if(s){s.adm=adm;s.name=nm;s.batchId=bid;s.parentPhone=phone;s.fatherPhone=fatherPhone;s.studentPhone=studentPhone;s.admDate=admDate;}}
       sortStudents();
-      closeModal();refreshPage();toast("Student saved");
+      let aaErr=false;
+      if(S.aadhaarOK && aadhaar!==(S.aadhaar[id]||"")){ try{ await saveAadhaar(id,aadhaar); }catch(e){ aaErr=true; } }
+      closeModal();refreshPage();
+      if(aaErr) toast("Student saved, but Aadhaar could not be saved. Check Firestore rules.","error");
+      else toast("Student saved");
     }catch(e){toast(e.message,"error");}
     finally{setLoading(false);}
     return;
@@ -4076,6 +4118,7 @@ async function handleClick(e){
         setLoading(true);
         try{
           await deleteStudentFS(sid);
+          await removeAadhaarFor([sid]);
           S.students=S.students.filter(s=>s.id!==sid);
           refreshPage();toast("Student removed");
         }catch(e){toast(e.message,"error");}
@@ -4857,7 +4900,7 @@ async function exportStudentsExcel(){
   setLoading(true,"Preparing Excel...");
   try{
     await ensureXLSX();
-    await Promise.all([loadAllAttendance(), loadShopfloor(), loadHolidays()]);
+    await Promise.all([loadAllAttendance(), loadShopfloor(), loadHolidays(), loadAadhaar()]);
     const today=fmtDate(TODAY);
     const y=TODAY.getFullYear(), m=TODAY.getMonth();
     const mFrom=`${y}-${pad(m+1)}-01`, mTo=`${y}-${pad(m+1)}-${pad(daysInMonth(y,m))}`;
@@ -4866,7 +4909,7 @@ async function exportStudentsExcel(){
     const bName=id=>(S.batches.find(b=>b.id===id)||{}).name||"";
     if(S.studFilter==="all") list.sort((a,b)=>bName(a.batchId).localeCompare(bName(b.batchId)));
     const sessCache={};
-    const header=["Sl","Adm No","Name","Batch","Trade","Academic Year","Parent Phone","Admission Date","TC Issued Date","TC Remark",
+    const header=["Sl","Adm No","Name","Batch","Trade","Academic Year","Mother Phone","Father Phone","Student Phone","Aadhaar No","Admission Date","TC Issued Date","TC Remark",
       "Cumulative Possible","Cumulative Present","Shopfloor Credits","Total Present (incl. Shopfloor)","Cumulative %",
       "This Month Possible","This Month Present (incl. Shopfloor)","This Month %","More Days Needed for "+PCT_WARN+"%"];
     const rows=list.map((s,i)=>{
@@ -4879,15 +4922,15 @@ async function exportStudentsExcel(){
       const mo=studentPossPres(s.id,sess,mFrom,mTo);
       const mSf=sfCreditsRange(s.id,mFrom,mTo);
       const sh=sfShortage(s.id,sess,mTo);
-      return [i+1,s.adm||"",s.name||"",b.name||"",b.trade||"",b.year||"",s.parentPhone||"",
+      return [i+1,s.adm||"",s.name||"",b.name||"",b.trade||"",b.year||"",s.parentPhone||"",s.fatherPhone||"",s.studentPhone||"",S.aadhaar[s.id]||"",
         fmtDMY(s.admDate),fmtDMY(s.tcDate),s.tcRemark||"",
         cu.poss,cu.pres,+sf.toFixed(2),+totPres.toFixed(2),cu.poss>0?totPres/cu.poss:"",
         mo.poss,+(mo.pres+mSf).toFixed(2),mo.poss>0?(mo.pres+mSf)/mo.poss:"",
         cu.poss>0?sh.need:""];
     });
     const ws=XLSX.utils.aoa_to_sheet([header,...rows]);
-    [14,17].forEach(c=>rows.forEach((_,r)=>{const cell=ws[XLSX.utils.encode_cell({r:r+1,c})];if(cell&&typeof cell.v==="number")cell.z="0%";}));
-    ws["!cols"]=[5,10,28,14,10,12,14,13,13,22,11,11,11,14,11,11,14,11,14].map(w=>({wch:w}));
+    [17,20].forEach(c=>rows.forEach((_,r)=>{const cell=ws[XLSX.utils.encode_cell({r:r+1,c})];if(cell&&typeof cell.v==="number")cell.z="0%";}));
+    ws["!cols"]=[5,10,28,14,10,12,14,14,14,15,13,13,22,11,11,11,14,11,11,14,11,14].map(w=>({wch:w}));
     ws["!freeze"]={xSplit:3,ySplit:1};
     const wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,ws,"Students");
@@ -4901,10 +4944,10 @@ async function exportStudentsExcel(){
 function downloadTemplate(){
   // Build CSV with headers + batch names as guide
   const batchList = S.batches.map(b=>b.name).join(" / ");
-  const headers = ["Adm No","Name","Batch Name","Parent Phone","Admission Date (optional)"];
-  const guide   = ["2025001","STUDENT NAME (CAPS)","Batch name exactly as in app ("+batchList+")","9847000000","DD-MM-YYYY (leave blank if admitted from the start)"];
-  const sample1 = ["2025002","ARUN KUMAR K","","9847111111",""];
-  const sample2 = ["2025003","BIJU M","","9847222222","15-10-2026"];
+  const headers = ["Adm No","Name","Batch Name","Mother Phone","Father Phone","Student Phone","Aadhaar No (optional)","Admission Date (optional)"];
+  const guide   = ["2025001","STUDENT NAME (CAPS)","Batch name exactly as in app ("+batchList+")","9847000000","9846000000","9845000000","1234 5678 9012 (leave blank if not needed)","DD-MM-YYYY (leave blank if admitted from the start)"];
+  const sample1 = ["2025002","ARUN KUMAR K","","9847111111","","","",""];
+  const sample2 = ["2025003","BIJU M","","9847222222","","","","15-10-2026"];
 
   const rows = [headers, guide, sample1, sample2];
   const csv  = rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\r\n");
@@ -4932,6 +4975,10 @@ function showImportModal(){
     3. Save as <strong>CSV</strong> or keep as <strong>.xlsx</strong> and upload here<br>
     4. Review the preview, then click <strong>Import</strong>
   </div>
+  <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;font-size:13px;margin-bottom:12px">
+    <input type="checkbox" id="imp-update" style="width:auto;margin-top:3px"/>
+    <span><b>Update existing students</b> (same Adm No and batch): fill in phones, Aadhaar and admission date. Blank cells keep the old value.</span>
+  </label>
   <div class="form-group">
     <label class="form-label">Default Batch (if batch column is empty)</label>
     <select id="imp-batch">${bOpts}</select>
@@ -5020,17 +5067,39 @@ function parseRows(rows){
   if(first.some(v=>v.includes("adm")||v.includes("name")||v.includes("batch"))){
     dataStart=1; // skip header
   }
+  // Find columns by header name; files without a header use the old column order
+  let col={adm:0,name:1,batch:2,mother:3,father:-1,student:-1,aadhaar:-1,admDate:4};
+  if(dataStart){
+    const find=fn=>first.findIndex(h=>fn(h.trim()));
+    const c={
+      adm:find(h=>h.startsWith("adm")&&!h.includes("date")),
+      name:find(h=>h==="name"||h==="student name"),
+      batch:find(h=>h==="batch"||h==="batch name"),
+      mother:find(h=>h.includes("mother")||h.includes("parent")),
+      father:find(h=>h.includes("father")),
+      student:find(h=>h.includes("student phone")||h.includes("student mobile")),
+      aadhaar:find(h=>h.includes("aadhaar")||h.includes("aadhar")),
+      admDate:find(h=>h.includes("admission date"))
+    };
+    if(c.name>=0) col=c;
+  }
+  const get=(row,k)=>col[k]>=0?String(row[col[k]]??"").trim():"";
   const students=[];
   for(let i=dataStart;i<rows.length;i++){
     const row=rows[i];
-    const adm   = String(row[0]||"").trim();
-    const name  = String(row[1]||"").trim().toUpperCase();
-    const batch = String(row[2]||"").trim();
-    const phone = String(row[3]||"").trim();
-    const admDate = parseAdmDate(row[4]);
+    const adm   = get(row,"adm");
+    const name  = get(row,"name").toUpperCase();
+    const batch = get(row,"batch");
+    const phone = get(row,"mother");
+    const fatherPhone = get(row,"father");
+    const studentPhone = get(row,"student");
+    const aaRaw = cleanAadhaar(get(row,"aadhaar"));
+    const aadhaar = /^\d{12}$/.test(aaRaw)?aaRaw:"";
+    const aaBad = !!aaRaw && !aadhaar;
+    const admDate = parseAdmDate(col.admDate>=0?row[col.admDate]:"");
     if(!name||name==="STUDENT NAME (CAPS)")continue; // skip guide row
     if(adm==="2025002"||adm==="2025003")continue;    // skip sample rows
-    students.push({adm,name,batchName:batch,parentPhone:phone,admDate,_row:i+1});
+    students.push({adm,name,batchName:batch,parentPhone:phone,fatherPhone,studentPhone,aadhaar,aaBad,admDate,_row:i+1});
   }
   if(!students.length)throw new Error("No valid student rows found. Check your file format.");
   return students;
@@ -5057,7 +5126,10 @@ function renderImportPreview(rows){
       <td style="padding:6px 8px;font-size:12px">${r.adm||"&mdash;"}</td>
       <td style="padding:6px 8px;font-size:12px;font-weight:600">${r.name}</td>
       <td style="padding:6px 8px;font-size:12px">${r.batchLabel}</td>
-      <td style="padding:6px 8px;font-size:12px">${r.parentPhone||"&mdash;"}</td>
+      <td style="padding:6px 8px;font-size:12px">${esc(r.parentPhone)||"&mdash;"}</td>
+      <td style="padding:6px 8px;font-size:12px">${esc(r.fatherPhone)||"&mdash;"}</td>
+      <td style="padding:6px 8px;font-size:12px">${esc(r.studentPhone)||"&mdash;"}</td>
+      <td style="padding:6px 8px;font-size:12px">${r.aaBad?'<span style="color:var(--danger);font-size:11px">Invalid – skipped</span>':maskAadhaar(r.aadhaar)||"&mdash;"}</td>
       <td style="padding:6px 8px;font-size:12px">${r.admDate?fmtDMY(r.admDate):"&mdash;"}</td>
       <td style="padding:6px 8px;font-size:12px">${dup.find(d=>d.adm===r.adm)?'<span style="color:var(--danger);font-size:11px">Dup Adm</span>':""}</td>
     </tr>`).join("");
@@ -5066,7 +5138,7 @@ function renderImportPreview(rows){
 <div style="margin-top:14px">
   <div style="display:flex;gap:12px;margin-bottom:10px;font-size:12px;flex-wrap:wrap">
     <span style="color:var(--success)">&#9989; ${matched.length} students found</span>
-    ${dup.length?`<span style="color:var(--danger)">&#9888; ${dup.length} duplicate adm nos (will be skipped)</span>`:""}
+    ${dup.length?`<span style="color:var(--danger)">&#9888; ${dup.length} already in app (skipped, unless "Update existing" is ticked)</span>`:""}
     ${noBatch.length?`<span style="color:var(--warn)">&#9888; ${noBatch.length} rows using default batch</span>`:""}
   </div>
   <div style="overflow-x:auto;max-height:280px;border:1px solid var(--border);border-radius:6px">
@@ -5077,7 +5149,10 @@ function renderImportPreview(rows){
         <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Adm No</th>
         <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Name</th>
         <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Batch</th>
-        <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Phone</th>
+        <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Mother</th>
+        <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Father</th>
+        <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Student</th>
+        <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Aadhaar</th>
         <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Admission</th>
         <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Note</th>
       </tr>
@@ -5095,33 +5170,99 @@ window.doImport=async function doImport(){
   if(!rows?.length){toast("No data to import","error");return;}
   const defBatchId=document.getElementById("imp-batch")?.value||"";
 
+  const doUpdate=!!document.getElementById("imp-update")?.checked;
   // Skip duplicates by adm number
   const toImport=rows.filter(r=>!S.students.some(s=>s.adm&&s.adm===r.adm));
-  if(!toImport.length){toast("All rows are duplicates — nothing to import","error");return;}
+  const updates=[];
+  if(doUpdate) rows.forEach(r=>{
+    const old=S.students.find(s=>s.adm&&s.adm===r.adm&&s.batchId===(r.batchId||defBatchId));
+    if(old) updates.push({r,old});
+  });
+  if(!toImport.length&&!updates.length){toast("All rows are duplicates — nothing to import","error");return;}
 
-  setLoading(true,`Importing ${toImport.length} students...`);
+  setLoading(true,`Importing ${toImport.length+updates.length} students...`);
   try{
     const wbatch=writeBatch(db);
-    const newStus=[];
+    const newStus=[], aaList=[];
     toImport.forEach(r=>{
       const id=uid();
       const batchId=r.batchId||defBatchId;
-      const obj={id,name:r.name,adm:r.adm,batchId,parentPhone:r.parentPhone||"",admDate:r.admDate||""};
+      const obj={id,name:r.name,adm:r.adm,batchId,parentPhone:r.parentPhone||"",fatherPhone:r.fatherPhone||"",studentPhone:r.studentPhone||"",admDate:r.admDate||""};
       wbatch.set(studentRef(id),obj);
       newStus.push(obj);
+      if(r.aadhaar) aaList.push([id,r.aadhaar]);
+    });
+    const changed=updates.map(({r,old})=>{
+      const obj={...old};
+      ["parentPhone","fatherPhone","studentPhone","admDate"].forEach(k=>{if(r[k])obj[k]=r[k];});
+      wbatch.set(studentRef(old.id),obj);
+      if(r.aadhaar) aaList.push([old.id,r.aadhaar]);
+      return [old,obj];
     });
     await wbatch.commit();
+    changed.forEach(([old,obj])=>Object.assign(old,obj));
     S.students.push(...newStus);
     sortStudents();
+    let aaFail=0;
+    for(const [id,num] of aaList){ try{ await saveAadhaar(id,num); }catch(e){ aaFail++; } }
     closeModal();
     refreshPage();
-    toast(`${toImport.length} students imported successfully`);
+    if(aaFail) toast(`Students imported, but ${aaFail} Aadhaar number(s) could not be saved. Check Firestore rules.`,"error");
+    else toast(`${newStus.length} added${changed.length?`, ${changed.length} updated`:""}`);
   }catch(e){
     console.error("Import error:",e);
     toast(e.message,"error");
   }finally{
     setLoading(false);
   }
+}
+
+// ---- Print student details batch wise ----
+function printStudentsModal(){
+  if(!S.batches.length){toast("No batches","error");return;}
+  const opts=S.batches.map(b=>`<option value="${b.id}"${S.studFilter===b.id?" selected":""}>${esc(b.name)}</option>`).join("");
+  showModal(`
+<div class="modal-header"><h3>🖨️ Print student details</h3><button class="btn-icon" onclick="closeModal()">✕</button></div>
+<div class="modal-body">
+  <div class="form-group"><label class="form-label">Batch</label><select id="ps-batch">${opts}<option value="all"${S.studFilter==="all"?" selected":""}>All batches (one page each)</option></select></div>
+  <div class="form-group"><label class="form-label">Aadhaar number</label><select id="ps-aadhaar">
+    <option value="none">Do not print</option><option value="last4">Last 4 digits only</option><option value="full">Full number</option></select></div>
+</div>
+<div class="modal-footer">
+  <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+  <button class="btn btn-primary" data-action="do-print-students">Print</button>
+</div>`);
+}
+
+function printStudents(){
+  const sel=document.getElementById("ps-batch").value;
+  const aaMode=document.getElementById("ps-aadhaar").value;
+  const inst=S.profile?.institute||"Govt ITI Dhanuvachapuram";
+  const batches=sel==="all"?S.batches:S.batches.filter(b=>b.id===sel);
+  const pages=batches.map(b=>{
+    const list=S.students.filter(s=>s.batchId===b.id&&!(S.studHideTC&&s.tcDate));
+    if(!list.length) return "";
+    const rows=list.map((s,i)=>`<tr><td>${i+1}</td><td>${esc(s.adm||"")}</td><td class="l">${esc(s.name)}</td><td>${esc(s.parentPhone||"")}</td><td>${esc(s.fatherPhone||"")}</td><td>${esc(s.studentPhone||"")}</td>${aaMode==="none"?"":`<td>${aaMode==="full"?fmtAadhaar(S.aadhaar[s.id]):maskAadhaar(S.aadhaar[s.id])}</td>`}<td>${fmtDMY(s.admDate)}</td><td class="l">${s.tcDate?"TC "+fmtDMY(s.tcDate):""}</td></tr>`).join("");
+    return `<section><h2>${esc(inst)}</h2><h3>Student Details — ${esc(b.trade||"")} ${esc(b.name)} (${esc(b.year||"")})</h3>
+<table><thead><tr><th>Sl</th><th>Adm No</th><th>Name</th><th>Mother's Phone</th><th>Father's Phone</th><th>Student's Phone</th>${aaMode==="none"?"":"<th>Aadhaar No</th>"}<th>Admission Date</th><th>Remarks</th></tr></thead><tbody>${rows}</tbody></table>
+<div class="f"><span>Total students: ${list.length} &nbsp;|&nbsp; Printed on ${new Date().toLocaleDateString("en-IN")}</span><span>Signature of Instructor</span></div></section>`;
+  }).join("");
+  if(!pages){toast("No students to print","error");return;}
+  const win=window.open("","_blank","width=1100,height=800");
+  if(!win){toast("Allow pop-ups to print","error");return;}
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Student Details</title><style>
+body{font-family:Arial,sans-serif;color:#000;margin:0}
+section{padding:10mm;page-break-after:always}section:last-child{page-break-after:auto}
+h2,h3{text-align:center;margin:0 0 4px}h2{font-size:15px}h3{font-size:12px;margin-bottom:10px}
+table{width:100%;border-collapse:collapse;font-size:11px}
+th,td{border:1px solid #000;padding:4px 5px;text-align:center}th{background:#e0e0e0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+td.l{text-align:left}
+.f{display:flex;justify-content:space-between;margin-top:30px;font-size:11px}
+@page{size:A4 landscape;margin:0}
+</style></head><body>${pages}</body></html>`);
+  win.document.close();
+  closeModal();
+  setTimeout(()=>win.print(),300);
 }
 
 async function doChangePassword(){
