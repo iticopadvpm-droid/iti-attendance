@@ -886,8 +886,13 @@ function setLoading(v,msg=""){
 function showModal(html){
   document.getElementById("modal-slot").innerHTML=
     `<div class="modal-backdrop" id="modal-backdrop"><div class="modal">${html}</div></div>`;
-  document.getElementById("modal-backdrop").addEventListener("click",e=>{
-    if(e.target.id==="modal-backdrop")closeModal();
+  // Close on outside click only for info popups. Popups with input fields close only via ✕ / Cancel / Save.
+  // (Dragging to select text and releasing outside used to close the edit window and lose the typing.)
+  const bd=document.getElementById("modal-backdrop");
+  let downOutside=false;
+  bd.addEventListener("pointerdown",e=>{ downOutside = e.target===bd; });
+  bd.addEventListener("click",e=>{
+    if(e.target===bd && downOutside && !bd.querySelector("input:not([readonly]),select,textarea:not([readonly])")) closeModal();
   });
 }
 function closeModal(){ document.getElementById("modal-slot").innerHTML=""; }
