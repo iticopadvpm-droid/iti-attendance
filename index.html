@@ -349,6 +349,14 @@ nav{flex:1;padding:8px 6px;overflow-y:auto}
   .nav-item span{display:none}.nav-item{justify-content:center}
   .grid4{grid-template-columns:1fr 1fr}
 }
+/* Students toolbar on phones: filter on top, buttons in a 2-column grid */
+@media(max-width:700px){
+  .stud-bar{flex-direction:column;align-items:stretch;gap:10px}
+  .stud-filter #batch-filter{width:100%!important}
+  .stud-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .stud-actions .btn{width:100%;min-height:42px;padding:8px 6px;font-size:13px;white-space:nowrap}
+  .stud-actions [data-action="add-student"]{grid-column:1/-1;order:-1}
+}
 </style>
 </head>
 <body>
@@ -2070,12 +2078,12 @@ function renderStudents(){
     <button class="btn-icon" data-action="del-student" data-id="${s.id}">🗑️</button></td></tr>`;
   }).join("")||`<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text3)">No students found.</td></tr>`;
   return`
-<div class="flex flex-between mb16">
-  <div class="flex gap8" style="align-items:center;flex-wrap:wrap">
+<div class="flex flex-between mb16 stud-bar">
+  <div class="flex gap8 stud-filter" style="align-items:center;flex-wrap:wrap">
     <select style="width:220px" id="batch-filter"><option value="all">All batches</option>${bOpts}</select>
     <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" id="stud-hidetc" ${S.studHideTC?"checked":""} style="width:auto;cursor:pointer"/> Hide TC issued</label>
   </div>
-  <div class="flex gap8" style="flex-wrap:wrap">
+  <div class="flex gap8 stud-actions" style="flex-wrap:wrap">
     <button class="btn btn-secondary" data-action="print-students" title="Print student details batch wise">🖨️ Print</button>
     <button class="btn btn-secondary" data-action="export-students" title="Download all student details with attendance % as Excel">&#128200; Export Excel</button>
     <button class="btn btn-secondary" data-action="dl-template" title="Download Excel template">&#11015; Template</button>
